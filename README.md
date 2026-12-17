@@ -1,6 +1,6 @@
 # AIWA Uniquifier 1.4.0
 
-![Screenshot](preview.png)
+![Screenshot_v1.4.0](preview.png)
 
 Локальный пакетный экспорт видео в MP4 HEVC с AAC для macOS на Apple Silicon и Windows x64. [Инструкция для команды](docs/running.md).
 
