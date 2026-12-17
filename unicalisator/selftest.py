@@ -48,7 +48,9 @@ def smoke(app,window):
         subprocess.run([binary('ffmpeg'),'-v','error','-f','lavfi','-i','color=red:s=160x100',
                         '-frames:v','1',str(root/'layer.png')],check=True,creationflags=PROCESS_FLAGS)
         window.opacity.setValue(30)
+        window.size_mb.setValue(10)
         cfg=window.settings()
+        assert cfg.target_mb==10
         bar=window.presets
         bar.store('smoke','Тест',bar.snapshot())
         window.fps.setValue(50)

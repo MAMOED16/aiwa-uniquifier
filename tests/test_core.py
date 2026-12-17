@@ -6,7 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from unicalisator.core import Media, Settings, dimensions, recipe, run_batch, probe, frame_expression
+from unicalisator.core import Media, Settings, dimensions, recipe, run_batch, probe, frame_expression, ExportError
 
 
 class PlanningTests(unittest.TestCase):
@@ -16,6 +16,14 @@ class PlanningTests(unittest.TestCase):
     def test_dimensions(self):
         self.assertEqual(dimensions(self.media,720),(720,900))
         self.assertEqual(dimensions(self.media,0),(1080,1350))
+
+    def test_target_size_limits(self):
+        self.assertEqual(Settings().target_mb, 100)
+        for mb in (10, 49, 50, 200):
+            Settings(target_mb=mb, extend=False).validate()
+        for mb in (9, 201):
+            with self.assertRaisesRegex(ExportError, 'Целевой размер'):
+                Settings(target_mb=mb, extend=False).validate()
 
     def test_recipe_and_frame_schedule(self):
         cfg=Settings(black_frames=True)

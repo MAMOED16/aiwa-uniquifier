@@ -19,6 +19,7 @@ from typing import Callable
 from .effects import ROOT, PIANO, DEVICES, MODES, metadata_args, grade, effects_graph
 
 PROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+MIN_TARGET_MB, MAX_TARGET_MB = 10, 200
 
 
 class ExportError(Exception):
@@ -110,8 +111,10 @@ class Settings:
             raise ExportError("Некорректный диапазон длительности.")
         if self.workers < 1 or self.audio_kbps not in (128, 160, 192):
             raise ExportError("Потоки: от 1; AAC: 128, 160 или 192 кбит/с.")
-        if not 50 <= self.target_mb <= 200 or abs(self.pitch_cents) > 25:
-            raise ExportError("Целевой размер 50–200 МБ; питч до ±25 центов.")
+        if not MIN_TARGET_MB <= self.target_mb <= MAX_TARGET_MB:
+            raise ExportError(f"Целевой размер от {MIN_TARGET_MB} до {MAX_TARGET_MB} МБ.")
+        if abs(self.pitch_cents) > 25:
+            raise ExportError("Питч до ±25 центов.")
         if self.blend not in MODES or not 0 <= self.opacity <= 100:
             raise ExportError("Проверьте настройки наложения.")
         if self.device not in (*DEVICES, 'random', 'none'):

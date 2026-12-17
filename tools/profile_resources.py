@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from unicalisator.core import Settings, run_batch
+from unicalisator.core import Settings, run_batch, MIN_TARGET_MB, MAX_TARGET_MB
 
 
 def main():
@@ -19,7 +19,7 @@ def main():
     parser.add_argument('--output',type=Path,default=Path('outputs/resources'))
     args=parser.parse_args()
     cfg=json.loads(args.settings.read_text())['settings']
-    if 'max_bytes' in cfg: cfg['target_mb']=max(50,min(200,round(cfg.pop('max_bytes')/1e6)))
+    if 'max_bytes' in cfg: cfg['target_mb']=max(MIN_TARGET_MB,min(MAX_TARGET_MB,round(cfg.pop('max_bytes')/1e6)))
     cfg.update(variants=1,workers=1,diagnostics=True)
     samples=[]; processes={}; lock=threading.Lock(); stop=threading.Event(); began=time.monotonic()
     def emit(e):

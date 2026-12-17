@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
     QMessageBox, QTabWidget, QSlider, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy,
     QStyledItemDelegate)
 from .core import Settings, run_batch, Cancelled, dimensions, COLOR_DEFAULTS, source_seed, ENCODER_NAMES
+from .core import MIN_TARGET_MB, MAX_TARGET_MB
 from .effects import ROOT, DEVICES, MODES, PIANO
 from .preview import first_frame
 from .style import STYLE
@@ -253,8 +254,8 @@ class Window(QWidget):
         self.resolution=combo([('Как в исходнике',0),('1080 по короткой стороне',1080),('720 по короткой стороне',720)])
         row(exp,'Разрешение',None,self.resolution)
         self.resolution.currentIndexChanged.connect(self.refresh)
-        self.size_mb=slider(exp,'Целевой размер',50,200,100,lambda v:f'{v} МБ')
-        hint=label('Ориентир для каждого файла, без повторного рендера','muted')
+        self.size_mb=slider(exp,'Целевой размер',MIN_TARGET_MB,MAX_TARGET_MB,Settings.target_mb,lambda v:f'{v} МБ')
+        hint=label('Ориентир для каждого файла. Длинный ролик с музыкой может превысить цель.','muted')
         hint.setWordWrap(True)
         exp.addWidget(hint)
         self.fps=slider(exp,'Частота кадров',25,90,60,lambda v:f'{v} FPS')
