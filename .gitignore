@@ -1,0 +1,17 @@
+.DS_Store
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+outputs/
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.key
+*.pem
+*.mobileprovision
+*.log

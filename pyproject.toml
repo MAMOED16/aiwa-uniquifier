@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unicalisator"
+version = "1.2.2"
+description = "Local batch video variation and HEVC export"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+desktop = ["PySide6-Essentials>=6.8,<7"]
+build = ["pyinstaller>=6.20", "pillow>=11", "ziglang==0.14.1"]
+
+[project.scripts]
+unicalisator = "unicalisator.cli:main"
+unicalisator-desktop = "unicalisator.desktop:main"
+
+[tool.setuptools.packages.find]
+include = ["unicalisator*"]
+
+[tool.setuptools.package-data]
+unicalisator = ["native/*.swift", "assets/*"]

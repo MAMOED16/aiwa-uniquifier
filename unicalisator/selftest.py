@@ -1,0 +1,64 @@
+"""Optional offline test for the installed bundle. No user files or preferences changed."""
+import subprocess
+import tempfile
+from pathlib import Path
+from .core import binary,run_batch,PROCESS_FLAGS
+from .preview import first_frame
+
+
+def smoke(app,window):
+    with tempfile.TemporaryDirectory(prefix='studio-smoke-') as tmp:
+        root=Path(tmp)
+        paths=[root/f'Clip {n}.mp4' for n in range(3)]
+        subprocess.run([binary('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=s=240x300:r=30:d=2',
+                        '-f','lavfi','-i','sine=d=2','-c:v','libx264','-c:a','aac',str(paths[0])],
+                       check=True,creationflags=PROCESS_FLAGS)
+        for target in paths[1:]: target.write_bytes(paths[0].read_bytes())
+        long_name=root/('Long source name '*6+'.mp4')
+        long_name.touch()
+        window.add_paths([paths[0],long_name,paths[1]])
+        window.files.setCurrentRow(2)
+        app.processEvents()
+        files=window.files
+        assert files.horizontalScrollBar().maximum()==0
+        remove=files.itemWidget(files.item(1))
+        assert files.viewport().rect().contains(remove.geometry())
+        assert not remove.icon().pixmap(17,17).isNull()
+        window.set_editable(False)
+        assert not remove.isEnabled()
+        window.set_editable(True)
+        remove.click()
+        assert window.paths()==[p.resolve() for p in paths[:2]]
+        assert files.currentRow()==1 and long_name.exists()
+        window.clear.click()
+        assert not files.count() and not window.start.isEnabled()
+        window.add_paths(paths)
+        window.dmin.setValue(6)
+        window.dmax.setValue(6)
+        window.fps.setValue(90)
+        assert window.sample.currentData() is None
+        window.grade['contrast'].setValues(3, 7)
+        # Editing a handle switches to that endpoint until Variant 1 is selected.
+        endpoint=window.sample.currentData()
+        assert endpoint in (0,1)
+        assert window.preview_settings().contrast == (3,7)[endpoint]
+        window.sample.setCurrentText('Вариант 1')
+        window.blur_on.setChecked(True)
+        window.overlay.edit.setText(str(root/'layer.png'))
+        subprocess.run([binary('ffmpeg'),'-v','error','-f','lavfi','-i','color=red:s=160x100',
+                        '-frames:v','1',str(root/'layer.png')],check=True,creationflags=PROCESS_FLAGS)
+        window.opacity.setValue(30)
+        cfg=window.settings()
+        from .core import color_values,source_seed
+        from dataclasses import replace
+        window.files.setCurrentRow(1)
+        assert color_values(window.preview_settings(),1)==color_values(replace(cfg,seed=source_seed(cfg.seed,1)),1)
+        data,_=first_frame(paths[0],cfg)
+        assert data.startswith(b'\x89PNG')
+        app.processEvents()
+        result=run_batch(paths,root/'out',cfg)
+        assert not result['failed'],result['failed']
+        assert len(result['completed'])==3
+        assert all(p.suffix=='.mp4' for p in (root/'out').rglob('*') if p.is_file())
+        window.close()
+        return 0
