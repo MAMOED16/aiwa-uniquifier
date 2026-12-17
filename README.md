@@ -1,17 +1,19 @@
-# AIWA Uniquifier 1.2.4
+# AIWA Uniquifier 1.3.0
 
 ![Screenshot](preview.png)
 
 Локальный пакетный экспорт видео в MP4 HEVC с AAC для macOS на Apple Silicon и Windows x64. [Инструкция для команды](docs/running.md).
 
+В версии 1.3.0 можно [сохранить свои настройки в пресет](docs/running.md#пресеты). При следующем запуске откроется последний выбранный пресет.
+
 ## Скачать приложение
 
 Откройте [последний релиз](https://github.com/MAMOED16/aiwa-uniquifier/releases/latest) и выберите ZIP для своей системы в разделе **Assets**.
 
-| Система | Архив версии 1.2.4 |
+| Система | Архив версии 1.3.0 |
 |---|---|
-| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.4/AIWA-Uniquifier-1.2.4-macOS-arm64.zip) |
-| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.4/AIWA-Uniquifier-1.2.4-Windows-x64.zip) |
+| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.3.0/AIWA-Uniquifier-1.3.0-macOS-arm64.zip) |
+| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.3.0/AIWA-Uniquifier-1.3.0-Windows-x64.zip) |
 
 Распакуйте архив целиком. На Mac перенесите приложение в «Программы». На Windows запустите `AIWA Uniquifier.exe`, оставив папку `runtime` рядом. Подробности установки и статус проверки сборок доступны в [инструкции](docs/running.md#установка).
 

@@ -17,6 +17,13 @@ QPushButton#primary:hover {background:#63ff61;}
 QPushButton#primary:disabled {background:#1e351d;color:#809680;}
 QPushButton#link {background:transparent;border:0;color:#a5a6ac;padding:5px 6px;}
 QPushButton#link:hover {color:#04ff00;background:#1d1e22;}
+QPushButton#presetMenu {padding:8px 0;}
+QPushButton#presetMenu::menu-indicator {image:none;width:0;}
+QMenu {background:#17181c;border:1px solid #33343a;padding:5px;}
+QMenu::item {padding:7px 15px;border-radius:6px;}
+QMenu::item:selected {color:#04ff00;background:#192c19;}
+QMenu::item:disabled {color:#737780;}
+QMenu::separator {height:1px;background:#33343a;margin:5px;}
 QPushButton#trash {background:transparent;border:1px solid transparent;padding:0;border-radius:8px;}
 QPushButton#trash:enabled:hover,QPushButton#trash:enabled:pressed {
     icon:url("ASSET_DIR/trash-hover.svg");

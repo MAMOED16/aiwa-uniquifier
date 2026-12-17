@@ -49,6 +49,17 @@ def smoke(app,window):
                         '-frames:v','1',str(root/'layer.png')],check=True,creationflags=PROCESS_FLAGS)
         window.opacity.setValue(30)
         cfg=window.settings()
+        bar=window.presets
+        bar.store('smoke','Тест',bar.snapshot())
+        window.fps.setValue(50)
+        bar.revert_action.trigger()
+        assert not bar.dirty and window.settings()==cfg
+        from PySide6.QtCore import QSettings
+        reopened=type(window)(QSettings(window.prefs.fileName(),QSettings.IniFormat))
+        assert reopened.presets.active=='smoke'
+        assert reopened.presets.snapshot()==bar.snapshot()
+        assert not reopened.paths()
+        reopened.close()
         from .core import color_values,source_seed
         from dataclasses import replace
         window.files.setCurrentRow(1)

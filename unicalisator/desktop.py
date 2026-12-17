@@ -14,6 +14,7 @@ from .effects import ROOT, DEVICES, MODES, PIANO
 from .preview import first_frame
 from .style import STYLE
 from .range_slider import ColorRange
+from .presets import PresetBar
 
 VIDEO='Видео (*.mp4 *.mov *.mkv *.m4v *.avi *.webm)'
 AUDIO='Музыка (*.mp3 *.wav *.flac *.aac *.m4a)'
@@ -156,7 +157,7 @@ class FrameTask(QRunnable):
 
 
 class Window(QWidget):
-    def __init__(self):
+    def __init__(self,prefs=None):
         super().__init__()
         self.setObjectName('studio')
         self.setWindowTitle('AIWA Uniquifier')
@@ -164,7 +165,7 @@ class Window(QWidget):
         self.setAcceptDrops(True)
         self.resize(1160,790)
         self.setMinimumSize(940,640)
-        self.prefs=QSettings('Unicalisator','Desktop')
+        self.prefs=prefs if prefs is not None else QSettings('Unicalisator','Desktop')
         self.worker=None
         self.last_folder=None
         self.token=0
@@ -194,7 +195,7 @@ class Window(QWidget):
         self.encoder_info.hide()
         title=label('AIWA Uniquifier','logo')
         title.setContentsMargins(0,4,0,0)
-        row(root,mark,title,None,self.encoder_info,self.backend)
+        header=row(root,mark,title,None,self.encoder_info,self.backend)
         content=QHBoxLayout()
         content.setSpacing(14)
         root.addLayout(content,1)
@@ -330,6 +331,8 @@ class Window(QWidget):
         self.stop.hide()
         self.start=button('Создать варианты',self.launch,'primary')
         row(root,self.status,None,self.stop,self.start)
+        self.presets=PresetBar(self)
+        header.insertWidget(3,self.presets)
         self.update_total()
 
     def page(self,text):
@@ -558,7 +561,7 @@ class Window(QWidget):
         self.stop.hide()
 
     def set_editable(self,enabled):
-        for w in (self.add,self.clear,self.start,self.tabs,self.output): w.setEnabled(enabled)
+        for w in (self.add,self.clear,self.start,self.tabs,self.output,self.presets): w.setEnabled(enabled)
         for i in range(self.files.count()):
             self.files.itemWidget(self.files.item(i)).setEnabled(enabled)
 
@@ -614,11 +617,15 @@ def application():
 
 def main():
     app=application()
+    if len(sys.argv)==2 and sys.argv[1]=='--self-test':
+        from tempfile import TemporaryDirectory
+        from .selftest import smoke
+        with TemporaryDirectory() as directory:
+            window=Window(QSettings(str(Path(directory)/'test.ini'),QSettings.IniFormat))
+            window.show()
+            return smoke(app,window)
     window=Window()
     window.show()
-    if len(sys.argv)==2 and sys.argv[1]=='--self-test':
-        from .selftest import smoke
-        return smoke(app,window)
     return app.exec()
 
 
