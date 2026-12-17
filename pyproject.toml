@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unicalisator"
-version = "1.2.2"
+version = "1.2.3"
 description = "Local batch video variation and HEVC export"
 requires-python = ">=3.11"
 dependencies = []

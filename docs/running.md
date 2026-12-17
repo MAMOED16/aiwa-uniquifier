@@ -1,10 +1,10 @@
-# AIWA Uniquifier 1.2.2 для команды
+# AIWA Uniquifier 1.2.3 для команды
 
 ## Установка
 
-На Mac с Apple Silicon распакуйте `AIWA-Uniquifier-1.2.2-macOS-arm64.zip`, перенесите приложение в «Программы» и откройте. Сборка подписана локально, без Developer ID и нотарификации. macOS может запросить подтверждение запуска.
+На Mac с Apple Silicon распакуйте `AIWA-Uniquifier-1.2.3-macOS-arm64.zip`, перенесите приложение в «Программы» и откройте. Сборка подписана локально, без Developer ID и нотарификации. macOS может запросить подтверждение запуска.
 
-На Windows x64 распакуйте весь `AIWA-Uniquifier-1.2.2-Windows-x64.zip` и запустите `AIWA Uniquifier.exe`. Оставьте папку `runtime` рядом с программой. В архив входят интерпретатор, Qt, FFmpeg, ffprobe и музыка. Windows-сборка подготовлена на Mac. Работа на Windows и аппаратный NVENC требуют проверки на целевом компьютере.
+На Windows x64 распакуйте весь `AIWA-Uniquifier-1.2.3-Windows-x64.zip` и запустите `AIWA Uniquifier.exe`. Оставьте папку `runtime` рядом с программой. В архив входят интерпретатор, Qt, FFmpeg, ffprobe и музыка. Windows-сборка подготовлена на Mac. Работа на Windows и аппаратный NVENC требуют проверки на целевом компьютере.
 
 ## Первая партия
 

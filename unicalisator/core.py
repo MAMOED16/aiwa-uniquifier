@@ -303,11 +303,33 @@ def encoder_args(encoder: str, kbps: int) -> list[str]:
     return base
 
 
-def loudness_json(log: str) -> dict:
-    start = log.rfind('{\n')
-    if start < 0:
-        raise ExportError("Не получен результат измерения громкости.")
-    return json.loads(log[start:log.find('}', start)+1])
+def loudness_json(log: str, stage: str = "Измерение громкости") -> dict:
+    # FFmpeg mixes JSON and diagnostics on stderr. Decode the last loudnorm
+    # object regardless of LF, Windows CRLF, whitespace or trailing messages.
+    required = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
+    decoder = json.JSONDecoder()
+    start = log.rfind("{")
+    while start >= 0:
+        try:
+            report, _ = decoder.raw_decode(log, start)
+        except json.JSONDecodeError:
+            pass
+        else:
+            if "input_i" in report or "input_tp" in report:
+                for key in required:
+                    try:
+                        float(report[key])  # Silence is reported as "-inf".
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        raise ExportError(f"{stage}. Некорректное или отсутствующее поле {key} в отчёте FFmpeg.") from None
+                return report
+        start = log.rfind("{", 0, start)
+    if not log.strip():
+        reason = "FFmpeg вернул пустой журнал."
+    elif '"input_i"' in log or '"input_tp"' in log:
+        reason = "Не удалось прочитать JSON-отчёт loudnorm от FFmpeg."
+    else:
+        reason = "В журнале FFmpeg нет отчёта loudnorm."
+    raise ExportError(f"{stage}. {reason}")
 
 
 def audio_base(media: Media, rec: dict) -> str:
@@ -376,7 +398,7 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
         else:
             base = audio_base(media, rec)
             log = runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+f",loudnorm=I={rec['loudness']}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"], rec['main'], i, "audio_analysis")
-            measured = loudness_json(log)
+            measured = loudness_json(log, "Анализ звука исходника")
             runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+','+normalize_filter(measured, rec['loudness']), "-ar", "48000", "-c:a", "pcm_s16le", str(audio)], rec['main'], i, "audio_normalization")
         w, h = rec['dimensions']
         fps, main, duration = rec['fps'], rec['main'], rec['duration']
@@ -468,9 +490,9 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
         decode_args = ['-threads', str(min(6, max(1, (os.cpu_count() or 4)//cfg.workers)))]
         runner.run(["-v", "error", "-xerror", *decode_args, "-i", str(part), '-map','0:v:0','-an', "-f", "null", "-"], duration, i, "validating")
         audio_log = runner.run(["-i", str(part), "-t", str(main), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], main, i, "audio_check")
-        levels = loudness_json(audio_log)
+        levels = loudness_json(audio_log, "Проверка громкости основного ролика")
         whole_log = runner.run(["-i", str(part), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], duration, i, "peak_check")
-        whole_levels = loudness_json(whole_log)
+        whole_levels = loudness_json(whole_log, "Проверка пиков готового файла")
         peak = float(whole_levels['input_tp'])
         if math.isfinite(peak) and peak > -1:
             raise ExportError(f"Пики AAC выше допустимых: {peak} dBTP.")
