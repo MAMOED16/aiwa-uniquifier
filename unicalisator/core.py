@@ -144,6 +144,9 @@ class Media:
     audio_index: int | None
     fps: float
     sar: float
+    color_primaries: str = "unknown"
+    color_transfer: str = "unknown"
+    color_space: str = "unknown"
 
 
 def binary(name: str) -> str:
@@ -192,7 +195,9 @@ def probe(path: Path) -> tuple[Media, dict]:
         raise ExportError("Не удалось определить длительность.")
     return Media(str(path.resolve()), width, height, duration, vd, vs-origin, ad, ast-origin,
                  v["index"], a["index"] if a else None,
-                 fraction(v.get("avg_frame_rate", "30/1"), 30), sar), data
+                 fraction(v.get("avg_frame_rate", "30/1"), 30), sar,
+                 v.get("color_primaries","unknown"), v.get("color_transfer","unknown"),
+                 v.get("color_space","unknown")), data
 
 
 def dimensions(media: Media, short_side: int) -> tuple[int, int]:
@@ -277,19 +282,47 @@ class Runner:
                 self.emit(dict(stage='process_finished', **{k:v for k,v in record.items() if k!='stage'},phase=stage))
 
 
+ENCODER_NAMES = {"hevc_nvenc": "NVIDIA NVENC", "hevc_videotoolbox": "Apple VideoToolbox",
+                 "libx265": "CPU · x265"}
+
+
+def encoder_error(enc: str, log: str) -> str:
+    message = log.strip() or "FFmpeg завершился без сообщения."
+    detail = message.lower()
+    hint = ""
+    if enc == "hevc_nvenc":
+        if "frame dimensions are less" in detail:
+            hint = "Кадр слишком мал для NVENC. Увеличьте разрешение вывода."
+        elif "required nvenc api" in detail or "minimum required nvidia driver" in detail:
+            hint = "Версия драйвера не поддерживает нужный NVENC API. Обновите драйвер NVIDIA."
+        elif "cannot load" in detail and ("nvencodeapi" in detail or "nvcuda" in detail):
+            hint = "Не найдены библиотеки NVIDIA. Проверьте установку драйвера."
+        elif "no capable devices" in detail or "no nvenc capable devices" in detail:
+            hint = "FFmpeg не нашёл доступную видеокарту с поддержкой HEVC NVENC."
+        elif "out of memory" in detail or "too many concurrent sessions" in detail:
+            hint = "Закройте другие приложения, использующие NVENC, и уменьшите число одновременных вариантов."
+    return "\n".join(filter(None, (ENCODER_NAMES[enc], hint, message[:1800])))
+
+
 def choose_encoder(cfg: Settings, runner: Runner) -> str:
     candidates = [cfg.encoder] if cfg.encoder != "auto" else (
         ["hevc_videotoolbox", "libx265"] if platform.system() == "Darwin" else ["hevc_nvenc", "libx265"])
+    errors = []
     for enc in candidates:
         try:
-            runner.run(["-f", "lavfi", "-i", "color=s=128x128:d=0.1:r=30", "-an", *encoder_args(enc, 500), "-f", "null", "-"])
-            runner.emit(dict(stage="encoder", encoder=enc))
+            # Tiny frames can fail NVENC initialization even on supported cards.
+            size = "1280x720" if enc == "hevc_nvenc" else "128x128"
+            runner.run(["-v", "error", "-f", "lavfi", "-i", f"color=s={size}:r=30",
+                        "-frames:v", "3", "-an", *encoder_args(enc, 1500), "-f", "null", "-"],
+                       stage="encoder_probe")
+            runner.emit(dict(stage="encoder", encoder=enc, fallback_reason="\n\n".join(errors)))
             return enc
         except Cancelled:
             raise
         except ExportError as exc:
-            runner.emit(dict(stage="encoder_unavailable", encoder=enc, error=str(exc)))
-    raise ExportError("Ни один выбранный HEVC-кодировщик не работает.")
+            errors.append(encoder_error(enc, str(exc)))
+            runner.emit(dict(stage="encoder_unavailable", encoder=enc, error=errors[-1]))
+    raise ExportError("Не удалось запустить кодировщик HEVC.\n\n" + "\n\n".join(errors))
 
 
 def encoder_args(encoder: str, kbps: int) -> list[str]:
@@ -408,11 +441,12 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
         if metal_worker and tail > 0 and cfg.image:
             native_image = temp/'tail.png'
             runner.run(['-i',str(Path(cfg.image).resolve()),'-vf',f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1','-frames:v','1',str(native_image)])
-        filters = [f"[0:{media.video_index}]setpts=PTS-STARTPTS,scale={w}:{h},setsar=1,"
-                   f"tpad=start_duration={media.video_offset}:start_mode=clone:stop_duration={media.duration}:stop_mode=clone,"
-                   f"trim=duration={media.duration},setpts=PTS/{rec['speed']},fps={fps},"
-                   f"tpad=stop_duration=1:stop_mode=clone,trim=duration={main},"
-                   f"{grade(rec)},format=yuv420p[vmain]"]
+        main_filter = (f"[0:{media.video_index}]setpts=PTS-STARTPTS,scale={w}:{h},setsar=1,"
+                       f"tpad=start_duration={media.video_offset}:start_mode=clone:stop_duration={media.duration}:stop_mode=clone,"
+                       f"trim=duration={media.duration},setpts=PTS/{rec['speed']},fps={fps},"
+                       f"tpad=stop_duration=1:stop_mode=clone,trim=duration={main},"
+                       f"{grade(rec)},format=yuv420p[vmain]")
+        filters = [main_filter]
         if tail > 0:
             if cfg.image:
                 inputs += ["-loop", "1", "-framerate", str(fps), "-i", str(Path(cfg.image).resolve())]
@@ -447,9 +481,10 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
         part = temp/'result.mp4'
         tags = metadata_args(rec['device'])
         runner.emit(dict(index=i, stage="rendering", bitrate_kbps=kbps, progress=0))
+        video = temp/'video.mp4'
+        segmented = False
         if metal_worker:
             from .mac_gpu import render_video
-            video = temp/'video.mp4'
             from .segments import render_segmented, IncompatibleSegments
             if cfg.cache_tail and tail > 0:
                 try:
@@ -459,6 +494,19 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
                     native_log = render_video(metal_worker, media, rec, kbps, video, native_image, runner, cfg.diagnostics)
             else:
                 native_log = render_video(metal_worker, media, rec, kbps, video, native_image, runner, cfg.diagnostics)
+        elif (cfg.cache_tail and tail >= 20 and main >= rec['blur']
+              and media.color_space in ('bt709', 'unknown', 'bt470bg', 'smpte170m')
+              and enc in ('hevc_nvenc', 'libx265')):
+            from .segments import render_ffmpeg_segments, IncompatibleSegments
+            try:
+                render_ffmpeg_segments(media, rec, kbps, video, cfg.image, runner, enc, main_filter)
+                segmented = True
+            except Cancelled:
+                raise
+            except (IncompatibleSegments, ExportError, subprocess.TimeoutExpired) as exc:
+                # Retry the ordinary graph with the same encoder, never switch to CPU here.
+                runner.emit(dict(index=i,stage='tail_cache_fallback',reason=str(exc)))
+        if metal_worker or segmented:
             mux_inputs = ['-i',str(video),'-i',str(audio)]
             if tail > 0:
                 mux_inputs += ['-stream_loop','-1','-i',str(loop_music)]
@@ -497,7 +545,7 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
         if math.isfinite(peak) and peak > -1:
             raise ExportError(f"Пики AAC выше допустимых: {peak} dBTP.")
         report = dict(schema_version=1, source_sha256=source_hash, output_sha256=digest(part),
-                      recipe=dict(rec,overlay=cfg.overlay), settings=asdict(cfg), encoder=enc, video_backend='metal_videotoolbox' if metal_worker else 'ffmpeg', hardware_log=native_log if metal_worker else None, bytes=part.stat().st_size,
+                      recipe=dict(rec,overlay=cfg.overlay), settings=asdict(cfg), encoder=enc, video_backend='metal_videotoolbox' if metal_worker else 'ffmpeg', cached_ffmpeg_tail=segmented, hardware_log=native_log if metal_worker else None, bytes=part.stat().st_size,
                       elapsed_seconds=time.monotonic()-started, audio_measurements=levels, whole_audio_measurements=whole_levels,
                       stage_timings=[r for r in runner.records if r['index']==i],
                       native_metrics=next((json.loads(line.split('=',1)[1]) for line in native_log.splitlines() if line.startswith('NATIVE_METRICS=')),None) if metal_worker else None,

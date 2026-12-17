@@ -47,4 +47,4 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('PySide6/plugins/platforms/qwindows.dll','shiboken6/Shiboken.pyd','unicalisator/bin/ffmpeg.exe',
                  'unicalisator/bin/ffprobe.exe','pythonw.exe','unicalisator/assets/piano.mp3','PySide6/QtWidgets.pyd'):
         assert (runtime/name).is_file(),name
-    shutil.make_archive('dist/AIWA-Uniquifier-1.2.3-Windows-x64','zip',tmp,'AIWA Uniquifier')
+    shutil.make_archive('dist/AIWA-Uniquifier-1.2.4-Windows-x64','zip',tmp,'AIWA Uniquifier')

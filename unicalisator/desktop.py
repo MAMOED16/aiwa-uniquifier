@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, 
     QPushButton, QFileDialog, QSpinBox, QComboBox, QCheckBox, QLabel, QProgressBar,
     QMessageBox, QTabWidget, QSlider, QListWidget, QListWidgetItem, QScrollArea, QSizePolicy,
     QStyledItemDelegate)
-from .core import Settings, run_batch, Cancelled, dimensions, COLOR_DEFAULTS, source_seed
+from .core import Settings, run_batch, Cancelled, dimensions, COLOR_DEFAULTS, source_seed, ENCODER_NAMES
 from .effects import ROOT, DEVICES, MODES, PIANO
 from .preview import first_frame
 from .style import STYLE
@@ -190,9 +190,11 @@ class Window(QWidget):
         logo.setDevicePixelRatio(3)
         mark.setPixmap(logo)
         self.backend=label('MP4   /   HEVC   +   AAC','chip')
+        self.encoder_info=button('Почему CPU?',self.show_encoder_info,'link')
+        self.encoder_info.hide()
         title=label('AIWA Uniquifier','logo')
         title.setContentsMargins(0,4,0,0)
-        row(root,mark,title,None,self.backend)
+        row(root,mark,title,None,self.encoder_info,self.backend)
         content=QHBoxLayout()
         content.setSpacing(14)
         root.addLayout(content,1)
@@ -480,6 +482,9 @@ class Window(QWidget):
             self.values={(n,i):0 for n in range(len(paths)) for i in range(1,cfg.variants+1)}
             for n,path in enumerate(paths): self.files.item(n).setText(path.name)
             self.progress.setValue(0)
+            self.encoder_info.hide()
+            self.backend.setText('Проверка HEVC…')
+            self.backend.setToolTip('')
             self.status.setText('Подготовка файлов…')
             self.worker=Worker(paths,Path(self.output.text()).expanduser(),cfg)
             self.worker.event.connect(self.on_event)
@@ -492,14 +497,30 @@ class Window(QWidget):
             self.worker.start()
         except Exception as exc: self.on_error(str(exc))
 
+    def show_encoder_info(self):
+        box=QMessageBox(self)
+        box.setWindowTitle('Выбор кодировщика')
+        box.setTextFormat(Qt.PlainText)
+        box.setText('Аппаратный кодировщик недоступен. Автоматически выбран CPU · x265.\n\n'
+                    +self.backend.toolTip())
+        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.exec()
+
     def on_event(self,e):
         stage=e['stage']
-        if stage=='encoder': self.backend.setText(e['encoder'].replace('hevc_','').upper()+'   /   HEVC')
+        if stage=='encoder':
+            reason=e.get('fallback_reason','')
+            self.backend.setText(ENCODER_NAMES[e['encoder']]+'   /   HEVC')
+            self.backend.setToolTip(reason)
+            self.encoder_info.setVisible(bool(reason))
+        if stage=='encoder_unavailable':
+            self.backend.setText(ENCODER_NAMES[e['encoder']]+' недоступен')
+            self.backend.setToolTip(e['error'])
         n,i=e.get('source',0),e.get('index',0)
         names={'audio_analysis':'Анализ звука','audio_normalization':'Нормализация','rendering':'Кодирование',
                'tail_template':'Заставка','tail_assembly':'Сборка заставки','muxing':'Сборка MP4',
                'validating':'Проверка видео','audio_check':'Проверка звука','peak_check':'Проверка пиков',
-               'processing':'Подготовка','overlay':'Подготовка слоя'}
+               'encoder_probe':'Проверка кодировщика','processing':'Подготовка','overlay':'Подготовка слоя'}
         if stage=='process_started':
             self.status.setText(f"{names.get(e['phase'],'Обработка')}   ·   {self.files.item(n).text()[:34]}")
         if stage=='source_failed':
@@ -523,7 +544,11 @@ class Window(QWidget):
         state='Остановлено' if result['cancelled'] else 'Завершено'
         self.status.setText(f"{state}   ·   Готово {len(result['completed'])}   ·   Ошибок {len(result['failed'])}")
         if result['failed']:
-            reasons='\n\n'.join(Path(e.get('source','')).name+'\n'+e['error'][-500:] for e in result['failed'][:4])
+            def error_summary(entry):
+                error=entry['error']
+                relevant=[line for line in error.splitlines() if '[hevc_nvenc @' in line]
+                return Path(entry.get('source','')).name+'\n'+('\n'.join(relevant)[:1200] or error[-800:])
+            reasons='\n\n'.join(map(error_summary,result['failed'][:4]))
             QMessageBox.warning(self,'Ошибки экспорта',reasons)
 
     def idle(self):

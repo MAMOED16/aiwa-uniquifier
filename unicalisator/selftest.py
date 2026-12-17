@@ -10,7 +10,7 @@ def smoke(app,window):
     with tempfile.TemporaryDirectory(prefix='studio-smoke-') as tmp:
         root=Path(tmp)
         paths=[root/f'Clip {n}.mp4' for n in range(3)]
-        subprocess.run([binary('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=s=240x300:r=30:d=2',
+        subprocess.run([binary('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=s=480x600:r=30:d=2',
                         '-f','lavfi','-i','sine=d=2','-c:v','libx264','-c:a','aac',str(paths[0])],
                        check=True,creationflags=PROCESS_FLAGS)
         for target in paths[1:]: target.write_bytes(paths[0].read_bytes())

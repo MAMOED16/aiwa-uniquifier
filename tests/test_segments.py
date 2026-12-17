@@ -45,3 +45,35 @@ class SegmentTests(unittest.TestCase):
                     for n, frame in enumerate(frames):
                         self.assertAlmostEqual(float(frame['best_effort_timestamp_time']), n/fps, delta=2/600000)
 
+
+
+@unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+class PortableSegmentTests(unittest.TestCase):
+    def test_tail_frames_and_audio(self):
+        from unicalisator.core import run_batch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root/'clip.mp4'
+            art = root/'image.png'
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=320x400:r=30:d=2',
+                '-f', 'lavfi', '-i', 'sine=d=2', '-c:v', 'libx264', '-c:a', 'aac', '-colorspace', 'bt709',
+                '-color_trc', 'bt709', '-color_primaries', 'bt709', str(src)], check=True)
+            subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=100x120',
+                '-frames:v', '1', str(art)], check=True)
+            cfg = Settings(encoder='libx265', fps=30, speed_min=1, speed_max=1, duration_min=26,
+                           duration_max=26, seed=124, music=str(src), image=str(art), overlay=str(art),
+                           opacity=12, blur=.4, device='none')
+            result = run_batch(src, root/'out', cfg)
+            self.assertFalse(result['failed'], result['failed'])
+            name = result['completed'][0]
+            report = result['reports'][name]
+            self.assertTrue(report['cached_ffmpeg_tail'], report['stage_timings'])
+            media, _ = probe(Path(name))
+            self.assertAlmostEqual(media.video_duration, 26, delta=.001)
+            self.assertAlmostEqual(media.audio_duration, 26, delta=.03)
+            raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-xerror', '-i', name, '-vf',
+                'scale=1:1', '-fps_mode', 'passthrough', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'])
+            self.assertEqual(len(raw), 26*30)
+            self.assertEqual([i for i, v in enumerate(raw) if v < 3], report['recipe']['black'])
+            self.assertGreater(raw[59], raw[60]+50)
+            self.assertGreater(raw[60], 25)

@@ -1,4 +1,4 @@
-# AIWA Uniquifier 1.2.3
+# AIWA Uniquifier 1.2.4
 
 ![Screenshot](preview.png)
 
@@ -8,10 +8,10 @@
 
 Откройте [последний релиз](https://github.com/MAMOED16/aiwa-uniquifier/releases/latest) и выберите ZIP для своей системы в разделе **Assets**.
 
-| Система | Архив версии 1.2.3 |
+| Система | Архив версии 1.2.4 |
 |---|---|
-| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.3/AIWA-Uniquifier-1.2.3-macOS-arm64.zip) |
-| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.3/AIWA-Uniquifier-1.2.3-Windows-x64.zip) |
+| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.4/AIWA-Uniquifier-1.2.4-macOS-arm64.zip) |
+| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.2.4/AIWA-Uniquifier-1.2.4-Windows-x64.zip) |
 
 Распакуйте архив целиком. На Mac перенесите приложение в «Программы». На Windows запустите `AIWA Uniquifier.exe`, оставив папку `runtime` рядом. Подробности установки и статус проверки сборок доступны в [инструкции](docs/running.md#установка).
 
