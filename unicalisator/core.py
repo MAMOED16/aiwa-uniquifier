@@ -79,7 +79,8 @@ class Settings:
     pitch_cents: float = 0
     audio_kbps: int = 128
     target_mb: int = 100
-    workers: int = 3
+    workers: int = 0  # zero selects all jobs in the current batch
+    speech_mono: bool = False
     contrast: ColorSetting = COLOR_DEFAULTS["contrast"]
     saturation: ColorSetting = COLOR_DEFAULTS["saturation"]
     gamma: ColorSetting = COLOR_DEFAULTS["gamma"]
@@ -109,8 +110,8 @@ class Settings:
             raise ExportError("FPS: 25–90; скорость: 0,90–1,10.")
         if not 0 < self.duration_min <= self.duration_max <= 3600:
             raise ExportError("Некорректный диапазон длительности.")
-        if self.workers < 1 or self.audio_kbps not in (128, 160, 192):
-            raise ExportError("Потоки: от 1; AAC: 128, 160 или 192 кбит/с.")
+        if self.workers < 0 or self.audio_kbps not in (128, 160, 192):
+            raise ExportError("Укажите 0 для всех заданий или положительное число. Стерео AAC 128, 160 или 192 кбит/с.")
         if not MIN_TARGET_MB <= self.target_mb <= MAX_TARGET_MB:
             raise ExportError(f"Целевой размер от {MIN_TARGET_MB} до {MAX_TARGET_MB} МБ.")
         if abs(self.pitch_cents) > 25:
@@ -228,7 +229,8 @@ def recipe(media: Media, cfg: Settings, index: int) -> dict:
                 device=rng.choice(DEVICES) if cfg.device=='random' else cfg.device,
                 blur=cfg.blur, overlay=cfg.overlay, opacity=cfg.opacity/100, blend=cfg.blend,
                 loudness=rng.uniform(-17, -15), pitch=rng.uniform(-cfg.pitch_cents, cfg.pitch_cents),
-                audio_kbps=cfg.audio_kbps, black=black)
+                audio_kbps=64 if cfg.speech_mono else cfg.audio_kbps,
+                music_kbps=32 if cfg.speech_mono else cfg.audio_kbps, black=black)
 
 
 class Runner:
@@ -331,7 +333,8 @@ def choose_encoder(cfg: Settings, runner: Runner) -> str:
 def encoder_args(encoder: str, kbps: int) -> list[str]:
     base = ["-c:v", encoder, "-b:v", f"{kbps}k", "-pix_fmt", "yuv420p"]
     if encoder == "hevc_nvenc":
-        base += ["-preset", "p5", "-rc", "vbr", "-spatial-aq", "1"]
+        base += ["-preset", "p5", "-rc", "vbr", "-spatial-aq", "1",
+                 "-maxrate:v", f"{round(kbps*1.1)}k", "-bufsize:v", f"{2*kbps}k"]
     elif encoder == "hevc_videotoolbox":
         base += ["-allow_sw", "0"]
     else:
@@ -406,6 +409,58 @@ def prepare_music(source: Path, target: Path, runner: Runner):
     runner.run(["-i", str(source.resolve()), "-filter_complex", graph, "-map", "[out]", "-c:a", "pcm_s16le", str(target)])
 
 
+def encode_audio(audio, music, rec, mono, runner):
+    """Create a single AAC track before allocating the remaining bytes to video."""
+    root = audio.parent
+    index, main, duration = rec['index'], rec['main'], rec['duration']
+    track = root/'track.m4a'
+    samples = round(duration*48000)
+    channels = '1' if mono else '2'
+    # Keep both encoders on the same AAC frame grid. At most 1023 samples
+    # of silence after speech, with no shift of the original speech timeline.
+    split = min(samples, math.ceil(main*48000/1024)*1024) if mono else round(main*48000)
+    tail = (samples-split)/48000
+    args = ['-i',str(audio)]
+    filters = [f'[0:a]apad,atrim=end_sample={split},asetpts=PTS-STARTPTS[voice]']
+    if tail > 0:
+        args += ['-stream_loop','-1','-i',str(music)]
+        filters.append(f'[1:a]atrim=end_sample={samples-split},asetpts=PTS-STARTPTS,'
+                       f'afade=t=in:d={min(.3,tail/2)},afade=t=out:st={max(0,tail-.5)}:d={min(.5,tail)}[music]')
+    separate = mono and tail > 0
+    if tail > 0 and not separate:
+        filters.append('[voice][music]concat=n=2:v=0:a=1[joined]')
+    args += ['-filter_complex',';'.join(filters)]
+
+    def output(label, rate, dest):
+        return ['-map',label,'-c:a','aac','-b:a',f'{rate}k','-ar','48000','-ac',channels,
+                '-map_metadata','-1',str(dest)]
+
+    if separate:
+        args += output('[voice]',rec['audio_kbps'],root/'voice.m4a')
+        args += output('[music]',rec['music_kbps'],root/'music.m4a')
+    else:
+        args += output('[joined]' if tail > 0 else '[voice]',rec['audio_kbps'],track)
+    runner.run(args,duration,index,'audio_encoding')
+    if separate:
+        # Preserve initial AAC priming metadata, skip the second encoder's
+        # priming packet, and stream-copy both sections without another encode.
+        manifest = root/'audio.ffconcat'
+        manifest.write_text("ffconcat version 1.0\nfile 'voice.m4a'\n"
+                            f"duration {split/48000:.12f}\nfile 'music.m4a'\ninpoint 0\n",
+                            encoding='ascii', newline='\n')
+        runner.run(['-copyts','-f','concat','-i',str(manifest),'-c:a','copy',str(track)],
+                   duration,index,'audio_assembly')
+    return track
+
+
+def video_rate(target_mb, duration, fps, audio_bytes):
+    # The M4A already includes the AAC sample table. Allow for the MP4
+    # video table, interleaved chunk offsets and a small encoder margin.
+    reserve = 8192 + duration * (fps*8 + 48000/1024*8)
+    available = target_mb*1_000_000 - audio_bytes - reserve
+    return max(100, min(30000, int(available*.99*8/duration/1000)))
+
+
 def digest(path: Path) -> str:
     with path.open('rb') as f:
         return hashlib.file_digest(f, 'sha256').hexdigest()
@@ -429,17 +484,25 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
     with tempfile.TemporaryDirectory(prefix=f".variant-{i}-", dir=target.parent.parent) as tmp:
         temp = Path(tmp)
         audio = temp / 'audio.wav'
+        layout = 'mono' if cfg.speech_mono else 'stereo'
+        # A mono signal played through two speakers gains about 3 LU.
+        loudness = rec['loudness'] - (3 if cfg.speech_mono else 0)
         if media.audio_index is None:
-            runner.run(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", str(rec['main']), "-c:a", "pcm_s16le", str(audio)])
+            runner.run(["-f", "lavfi", "-i", f"anullsrc=r=48000:cl={layout}", "-t", str(rec['main']), "-c:a", "pcm_s16le", str(audio)])
         else:
-            base = audio_base(media, rec)
-            log = runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+f",loudnorm=I={rec['loudness']}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"], rec['main'], i, "audio_analysis")
+            base = audio_base(media, rec) + f",aformat=channel_layouts={layout}"
+            log = runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+f",loudnorm=I={loudness}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"], rec['main'], i, "audio_analysis")
             measured = loudness_json(log, "Анализ звука исходника")
-            runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+','+normalize_filter(measured, rec['loudness']), "-ar", "48000", "-c:a", "pcm_s16le", str(audio)], rec['main'], i, "audio_normalization")
+            runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+','+normalize_filter(measured, loudness), "-ar", "48000", "-c:a", "pcm_s16le", str(audio)], rec['main'], i, "audio_normalization")
         w, h = rec['dimensions']
         fps, main, duration = rec['fps'], rec['main'], rec['duration']
         tail = duration-main
-        inputs = ["-i", media.path, "-i", str(audio)]
+        loop_music = shared_music
+        if tail > 0 and not loop_music:
+            loop_music = temp/'music-loop.wav'
+            prepare_music(Path(cfg.music), loop_music, runner)
+        track = encode_audio(audio, loop_music, rec, cfg.speech_mono, runner)
+        inputs = ["-i", media.path, "-i", str(track)]
         native_image = None
         if metal_worker and tail > 0 and cfg.image:
             native_image = temp/'tail.png'
@@ -457,30 +520,24 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
             else:
                 inputs += ["-f", "lavfi", "-i", f"color=c=0x182335:s={w}x{h}:r={fps}:d={tail}"]
                 filters += ["[2:v]setpts=PTS-STARTPTS[tail]"]
-            loop_music = shared_music or temp/'music-loop.wav'
-            if not shared_music:
-                prepare_music(Path(cfg.music), loop_music, runner)
-            inputs += ["-stream_loop", "-1", "-i", str(loop_music)]
-            filters += [f"[3:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atrim=duration={tail},afade=t=in:d={min(.3,tail/2)},afade=t=out:st={max(0,tail-.5)}:d={min(.5,tail)}[music]",
-                        "[vmain][tail]concat=n=2:v=1:a=0[vjoined]", "[1:a][music]concat=n=2:v=0:a=1[ajoined]"]
+            filters += ["[vmain][tail]concat=n=2:v=1:a=0[vjoined]"]
         else:
-            filters += ["[vmain]null[vjoined]", "[1:a]anull[ajoined]"]
+            filters += ["[vmain]null[vjoined]"]
         layer_index = None
         if cfg.overlay and cfg.opacity:
             if metal_worker:
                 from .mac_gpu import prepare_layer
                 rec=prepare_layer(rec,temp,runner)
             else:
-                layer_index = 4 if tail > 0 else 2
+                layer_index = 3 if tail > 0 else 2
                 inputs += ['-i',str(Path(cfg.overlay).resolve())]
         if not metal_worker:
             filters += effects_graph(rec,layer_index)
         black = frame_expression(rec['black'])
-        filters += [f"[styled]drawbox=color=black:t=fill:enable='{black}'[vout]" if rec['black'] else "[styled]null[vout]",
-                    "[ajoined]aresample=48000[aout]"]
+        filters += [f"[styled]drawbox=color=black:t=fill:enable='{black}'[vout]" if rec['black'] else "[styled]null[vout]"]
         graph = temp/'graph.txt'
         graph.write_text(';\n'.join(filters))
-        kbps = max(100, min(30000, int(cfg.target_mb*.97*8000/duration-cfg.audio_kbps)))
+        kbps = video_rate(cfg.target_mb, duration, fps, track.stat().st_size)
         part = temp/'result.mp4'
         tags = metadata_args(rec['device'])
         runner.emit(dict(index=i, stage="rendering", bitrate_kbps=kbps, progress=0))
@@ -510,26 +567,21 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
                 # Retry the ordinary graph with the same encoder, never switch to CPU here.
                 runner.emit(dict(index=i,stage='tail_cache_fallback',reason=str(exc)))
         if metal_worker or segmented:
-            mux_inputs = ['-i',str(video),'-i',str(audio)]
-            if tail > 0:
-                mux_inputs += ['-stream_loop','-1','-i',str(loop_music)]
-                af = (f'[2:a]atrim=duration={tail},asetpts=PTS-STARTPTS,aresample=48000,'
-                      f'afade=t=in:d={min(.3,tail/2)},afade=t=out:st={max(0,tail-.5)}:d={min(.5,tail)}[music];'
-                      '[1:a][music]concat=n=2:v=0:a=1[aout]')
-            else:
-                af = '[1:a]anull[aout]'
             runner.emit(dict(index=i,stage='muxing',progress=0))
-            runner.run([*mux_inputs,'-filter_complex',af,'-map','0:v:0','-map','[aout]',
-                '-c:v','copy','-tag:v','hvc1','-c:a','aac','-b:a',f'{cfg.audio_kbps}k',
-                '-ar','48000','-t',str(duration),*tags,str(part)],duration,i,'muxing')
+            runner.run(['-i',str(video),'-i',str(track),'-map','0:v:0','-map','1:a:0',
+                '-c','copy','-tag:v','hvc1','-t',str(duration),*tags,str(part)],duration,i,'muxing')
         else:
-            runner.run([*inputs, "-filter_complex_threads", "2", "-/filter_complex", str(graph), "-map", "[vout]", "-map", "[aout]",
-                        *encoder_args(enc, kbps), "-tag:v", "hvc1", "-c:a", "aac", "-b:a", f"{cfg.audio_kbps}k", "-ar", "48000",
-                        *tags,
+            runner.run([*inputs, "-filter_complex_threads", "2", "-/filter_complex", str(graph), "-map", "[vout]", "-map", "1:a:0",
+                        *encoder_args(enc, kbps), "-tag:v", "hvc1", "-c:a", "copy", *tags,
                         "-fps_mode", "cfr", "-r", str(fps), "-t", str(duration), str(part)], duration, i, "rendering")
         runner.emit(dict(index=i, stage="validating", progress=0))
         actual, metadata = probe(part)
         v = next(s for s in metadata['streams'] if s['codec_type']=='video')
+        a = next((s for s in metadata['streams'] if s['codec_type']=='audio'), None)
+        if not a or a['codec_name'] != 'aac' or a.get('channels') != (1 if cfg.speech_mono else 2):
+            raise ExportError("Выходная дорожка AAC не соответствует выбранному режиму звука.")
+        if abs(actual.audio_duration-duration) > 1024/48000 + .005:
+            raise ExportError("Длительность звуковой дорожки не соответствует плану.")
         if v['codec_name'] != 'hevc' or (actual.width, actual.height) != (w,h):
             raise ExportError("Выходной кодек или размеры не соответствуют плану.")
         if abs(actual.fps-fps) > max(.001, fps/(max(1,duration)*500000)):
@@ -632,7 +684,9 @@ def run_batch(source, output: Path, cfg: Settings, emit=lambda event: None,
             with runner.records_lock:
                 runner.records.extend(dict(r,source=number) for r in local.records)
 
-    with tempfile.TemporaryDirectory(prefix='.assets-',dir=output) as asset_dir, ThreadPoolExecutor(max_workers=min(cfg.workers,len(jobs)*cfg.variants)) as pool:
+    total = len(jobs)*cfg.variants
+    cfg = replace(cfg, workers=min(cfg.workers or total, total))
+    with tempfile.TemporaryDirectory(prefix='.assets-',dir=output) as asset_dir, ThreadPoolExecutor(max_workers=cfg.workers) as pool:
         shared_music = None
         if cfg.extend:
             shared_music = Path(asset_dir)/'music.wav'

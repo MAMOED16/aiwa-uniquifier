@@ -70,7 +70,7 @@ class PresetBar(QWidget):
         self.window = window
         self.prefs = window.prefs
         self.controls = {key: getattr(window, key) for key in (
-            'count', 'workers', 'resolution', 'size_mb', 'fps', 'speed', 'encoder', 'device',
+            'count', 'workers', 'resolution', 'size_mb', 'speech_mono', 'fps', 'speed', 'encoder', 'device',
             'black', 'blur_on', 'blur', 'blend', 'opacity', 'extend', 'dmin', 'dmax', 'pitch')}
         self.controls.update(window.grade)
         # Store the built-in track as the symbolic name shown by FileField.

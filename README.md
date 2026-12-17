@@ -1,4 +1,4 @@
-# AIWA Uniquifier 1.3.1
+# AIWA Uniquifier 1.4.0
 
 ![Screenshot](preview.png)
 
@@ -6,14 +6,16 @@
 
 Целевой размер файла можно выбрать от 10 до 200 МБ и [сохранить настройки в пресет](docs/running.md#пресеты). При следующем запуске откроется последний выбранный пресет.
 
+По умолчанию все варианты обрабатываются параллельно. Для речевых роликов доступен [экономный режим моно](docs/running.md#звук-и-размер-файла).
+
 ## Скачать приложение
 
 Откройте [последний релиз](https://github.com/MAMOED16/aiwa-uniquifier/releases/latest) и выберите ZIP для своей системы в разделе **Assets**.
 
-| Система | Архив версии 1.3.1 |
+| Система | Архив версии 1.4.0 |
 |---|---|
-| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.3.1/AIWA-Uniquifier-1.3.1-macOS-arm64.zip) |
-| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.3.1/AIWA-Uniquifier-1.3.1-Windows-x64.zip) |
+| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.4.0/AIWA-Uniquifier-1.4.0-macOS-arm64.zip) |
+| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.4.0/AIWA-Uniquifier-1.4.0-Windows-x64.zip) |
 
 Распакуйте архив целиком. На Mac перенесите приложение в «Программы». На Windows запустите `AIWA Uniquifier.exe`, оставив папку `runtime` рядом. Подробности установки и статус проверки сборок доступны в [инструкции](docs/running.md#установка).
 

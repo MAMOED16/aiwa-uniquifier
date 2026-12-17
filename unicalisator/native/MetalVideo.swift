@@ -77,12 +77,17 @@ func execute(_ c: Config) throws {
         return
     }
     let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: c.output), fileType: .mp4)
-    let compression: [String:Any] = [
+    var compression: [String:Any] = [
         AVVideoAverageBitRateKey: c.bitrate,
         AVVideoAllowFrameReorderingKey: !(c.noReordering ?? false),
         AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel,
         AVVideoExpectedSourceFrameRateKey: c.fps,
         AVVideoMaxKeyFrameIntervalKey: Int(c.fps*(c.main == 0 ? 8 : 2))]
+    // Keep the same rate control on short templates and moving footage.
+    // Mixing modes changes the HEVC picture parameter set on Apple Silicon.
+    let windowSeconds = 4
+    let windowBytes = Int(Double(c.bitrate * windowSeconds) * 1.38 / 8)
+    compression[kVTCompressionPropertyKey_DataRateLimits as String] = [windowBytes, windowSeconds]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc,
         AVVideoWidthKey: c.width, AVVideoHeightKey: c.height,

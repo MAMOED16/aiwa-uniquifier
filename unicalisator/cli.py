@@ -13,7 +13,8 @@ def main():
     p.add_argument('--settings', type=Path, help='JSON с полями Settings')
     p.add_argument('--variants', type=int)
     p.add_argument('--short-side', type=int, choices=[0,720,1080])
-    p.add_argument('--workers', type=int)
+    p.add_argument('--workers', type=int, help='Число одновременных заданий, 0 — все')
+    p.add_argument('--speech-mono', action='store_true', help='Моно AAC, речь 64 кбит/с, заставка 32 кбит/с')
     p.add_argument('--target-mb', type=int)
     p.add_argument('--fps', type=int)
     p.add_argument('--no-tail',action='store_true')
@@ -21,6 +22,7 @@ def main():
     values = json.loads(args.settings.read_text()) if args.settings else {}
     values.pop('seed',None)
     if args.no_tail: values['extend']=False
+    if args.speech_mono: values['speech_mono']=True
     for key in ('variants','short_side','workers','target_mb','fps'):
         if getattr(args,key) is not None:
             values[key] = getattr(args,key)

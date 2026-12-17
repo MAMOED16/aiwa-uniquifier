@@ -246,8 +246,11 @@ class Window(QWidget):
         self.tabs=QTabWidget()
         right.addWidget(self.tabs)
         exp=self.page('Экспорт')
+        exp.setSpacing(10)
         self.count=spin(1,1000,1)
-        self.workers=spin(1,2147483647,3)
+        self.workers=spin(0,2147483647,Settings.workers)
+        self.workers.setSpecialValueText('Все')
+        self.workers.setToolTip('«Все» запускает все варианты всех исходников сразу. Для больших партий задайте число.')
         self.count.valueChanged.connect(self.update_total)
         row(exp,'Вариантов на исходник',None,self.count)
         row(exp,'Одновременно',None,self.workers)
@@ -258,6 +261,9 @@ class Window(QWidget):
         hint=label('Ориентир для каждого файла. Длинный ролик с музыкой может превысить цель.','muted')
         hint.setWordWrap(True)
         exp.addWidget(hint)
+        self.speech_mono=combo([('Стерео · 128 кбит/с',False),('Речь · моно 64 / 32 кбит/с',True)])
+        self.speech_mono.setToolTip('В режиме «Речь» основной ролик получает 64 кбит/с, музыка заставки — 32 кбит/с.')
+        row(exp,'Звук',None,self.speech_mono)
         self.fps=slider(exp,'Частота кадров',25,90,60,lambda v:f'{v} FPS')
         self.speed=slider(exp,'Изменение скорости',0,10,5,lambda v:f'±{v}%')
         self.encoder=combo([('Автоматически','auto'),('Apple VideoToolbox','hevc_videotoolbox'),('NVIDIA NVENC','hevc_nvenc'),('CPU · x265','libx265')])
@@ -468,7 +474,8 @@ class Window(QWidget):
     def settings(self):
         delta=self.speed.value()/100
         return Settings(seed=self.batch_seed,variants=self.count.value(),workers=self.workers.value(),short_side=self.resolution.currentData(),
-            fps=self.fps.value(),target_mb=self.size_mb.value(),speed_min=1-delta,speed_max=1+delta,
+            fps=self.fps.value(),target_mb=self.size_mb.value(),speech_mono=self.speech_mono.currentData(),
+            speed_min=1-delta,speed_max=1+delta,
             encoder=self.encoder.currentData(),device=self.device.currentData(),black_frames=self.black.isChecked(),
             extend=self.extend.isChecked(),music=self.music.text(),image=self.image.text() if self.extend.isChecked() else '',
             duration_min=self.dmin.value(),duration_max=self.dmax.value(),pitch_cents=self.pitch.value(),
@@ -522,6 +529,7 @@ class Window(QWidget):
             self.backend.setToolTip(e['error'])
         n,i=e.get('source',0),e.get('index',0)
         names={'audio_analysis':'Анализ звука','audio_normalization':'Нормализация','rendering':'Кодирование',
+               'audio_encoding':'Кодирование AAC','audio_assembly':'Сборка звука',
                'tail_template':'Заставка','tail_assembly':'Сборка заставки','muxing':'Сборка MP4',
                'validating':'Проверка видео','audio_check':'Проверка звука','peak_check':'Проверка пиков',
                'encoder_probe':'Проверка кодировщика','processing':'Подготовка','overlay':'Подготовка слоя'}
@@ -531,7 +539,8 @@ class Window(QWidget):
             for key in self.values:
                 if key[0]==n: self.values[key]=1
         if (n,i) in self.values:
-            start,portion={'audio_analysis':(0,.05),'audio_normalization':(.05,.05),'rendering':(.1,.58),
+            start,portion={'audio_analysis':(0,.03),'audio_normalization':(.03,.03),
+                'audio_encoding':(.06,.04),'rendering':(.1,.58),
                 'muxing':(.68,.07),'validating':(.75,.12),'audio_check':(.87,.03),'peak_check':(.90,.09),
                 'complete':(1,0),'failed':(1,0)}.get(stage,(0,0))
             self.values[n,i]=max(self.values[n,i],start+portion*e.get('progress',0))

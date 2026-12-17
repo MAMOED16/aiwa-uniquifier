@@ -36,6 +36,10 @@ class PresetTests(unittest.TestCase):
         w = self.window
         bar = w.presets
         self.assertFalse(bar.dirty)
+        self.assertEqual(w.workers.text(), 'Все')
+        self.assertEqual(w.settings().workers, 0)
+        self.assertIs(w.settings().speech_mono, False)
+        w.speech_mono.setCurrentIndex(1)
         w.count.setValue(4)
         w.workers.setValue(7)
         w.resolution.setCurrentIndex(2)
@@ -70,6 +74,7 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(fresh.presets.combo.currentText(), 'Мой / Пресет 🎥')
         self.assertEqual(fresh.settings(), replace(cfg, seed=fresh.batch_seed))
         self.assertEqual(fresh.settings().target_mb, 10)
+        self.assertIs(fresh.settings().speech_mono, True)
         self.assertIsNone(fresh.sample.currentData())
         self.assertTrue(fresh.blur.isEnabled())
         self.assertFalse(fresh.presets.dirty)
@@ -113,6 +118,17 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(w.paths(), [path.resolve()])
         w.set_editable(False)
         self.assertFalse(b.isEnabled())
+
+    def test_existing_presets_keep_stereo_and_explicit_worker_count(self):
+        prefs = self.window.prefs
+        prefs.setValue(ACTIVE, 'legacy')
+        prefs.setValue(ITEMS + '/legacy', json.dumps(dict(name='Old', values=dict(workers=3, size_mb=50))))
+        prefs.sync()
+        w = self.open_window()
+        self.assertEqual((w.workers.value(), w.size_mb.value(), w.settings().speech_mono), (3, 50, False))
+        w.workers.setValue(0)
+        w.presets.save.click()
+        self.assertEqual(self.open_window().workers.text(), 'Все')
 
     def test_copy_rename_revert_delete(self):
         w = self.window

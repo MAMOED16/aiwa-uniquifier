@@ -67,23 +67,30 @@ def assemble_segments(rec, bitrate, output, runner, encode, *, metal=False, diag
     template_logs=[]
     main_rec=dict(rec,duration=main_count/fps,main=main_count/fps,black=[n for n in rec['black'] if n<main_count])
     main=root/'main.mp4'
-    templates={}
     video_budget = bitrate * 1000 * rec['duration'] / 8
     template_rate = max(100,min(420,round(bitrate*.34))) if rec["duration"]-rec["main"]>20 else bitrate
 
-    def encode_templates(rate):
+    def encode_templates(rate, prefix=''):
+        templates = {}
         for black in sorted(set(p[0] for p in plan)):
             count=max(n for b,n in plan if b==black)
-            template=root/('black.mp4' if black else 'still.mp4')
+            template=root/(prefix + ('black.mp4' if black else 'still.mp4'))
             template_rec=dict(rec,main=0,duration=count/fps,black=[0] if black else [])
             template_logs.append(encode(template_rec,rate,template,'tail_template'))
             templates[black]=template
         sizes = {black: packet_sizes(path) for black, path in templates.items()}
         if any(len(sizes[black]) < count for black,count in plan):
             raise IncompatibleSegments('Tail template has fewer frames than requested')
-        return sum(sum(sizes[black][:count]) for black,count in plan)
+        return sum(sum(sizes[black][:count]) for black,count in plan), templates
 
-    tail_bytes=encode_templates(template_rate)
+    tail_bytes, templates = encode_templates(template_rate)
+    # Very low VideoToolbox rate settings can make even flat, unchanged
+    # frames larger. Try one other rate on the short templates only.
+    tail_seconds = rec['duration'] - rec['main']
+    if metal and tail_seconds > 20 and tail_bytes*8 > tail_seconds*125000:
+        candidate_bytes, candidate = encode_templates(500, 'alt-')
+        if candidate_bytes < tail_bytes:
+            tail_bytes, templates, template_rate = candidate_bytes, candidate, 500
     # Spend the remaining video budget on the moving main clip. This also
     # compensates for the less efficient P-only encoding needed for prefix cuts.
     # Avoid crossing a HEVC level on small frames where extra bits add no detail.
@@ -99,7 +106,7 @@ def assemble_segments(rec, bitrate, output, runner, encode, *, metal=False, diag
     if any(s!=expected for s in template_signatures) and main_bitrate != template_rate:
         allocation_fallback = True
         # Keep the expensive main clip and re-encode only short templates.
-        tail_bytes=encode_templates(main_bitrate)
+        tail_bytes, templates = encode_templates(main_bitrate)
         template_signatures=[signature(p) for p in templates.values()]
         logs=[logs[0],*template_logs]
     if any(s!=expected for s in template_signatures):

@@ -24,7 +24,7 @@ class ReleaseTests(unittest.TestCase):
             image=root/'test.png'
             subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=red:s=100x80','-frames:v','1',str(image)],check=True)
             stages=[]
-            cfg=Settings(variants=1,workers=7,target_mb=50,encoder='libx265',extend=False,overlay=str(image),
+            cfg=Settings(variants=1,workers=0,target_mb=50,encoder='libx265',extend=False,overlay=str(image),
                          device='Galaxy S25 Ultra',fps=90,speed_min=.9,speed_max=1.1)
             run=run_batch(files,out,cfg,stages.append)
             self.assertFalse(run['failed'],run['failed'])

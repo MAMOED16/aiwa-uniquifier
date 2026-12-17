@@ -49,8 +49,10 @@ def smoke(app,window):
                         '-frames:v','1',str(root/'layer.png')],check=True,creationflags=PROCESS_FLAGS)
         window.opacity.setValue(30)
         window.size_mb.setValue(10)
+        assert window.workers.text()=='Все' and not window.settings().speech_mono
+        window.speech_mono.setCurrentIndex(1)
         cfg=window.settings()
-        assert cfg.target_mb==10
+        assert cfg.target_mb==10 and cfg.speech_mono and cfg.workers==0
         bar=window.presets
         bar.store('smoke','Тест',bar.snapshot())
         window.fps.setValue(50)

@@ -33,6 +33,28 @@ class LoudnessTests(unittest.TestCase):
                 loudness_json(log, "Проверка пиков")
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_mono_rates_and_continuous_audio_across_join(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root/'voice.mp4'
+            subprocess.run(['ffmpeg','-v','error','-f','lavfi','-i','color=s=160x200:r=30:d=4.1',
+                            '-f','lavfi','-i','sine=frequency=500:d=4.1','-ac','2',
+                            '-c:v','libx264','-c:a','aac',str(src)],check=True)
+            cfg = Settings(encoder='libx265',speech_mono=True,speed_min=1,speed_max=1,
+                           music=str(src),duration_min=10,duration_max=10,cache_tail=False)
+            result = run_batch(src,root/'out',cfg)
+            self.assertFalse(result['failed'],result['failed'])
+            name = result['completed'][0]
+            packets = json.loads(subprocess.check_output(['ffprobe','-v','error','-select_streams','a:0',
+                '-show_entries','packet=pts,duration,size','-of','json',name]))['packets']
+            for previous, current in zip(packets, packets[1:]):
+                self.assertEqual(previous['pts']+1024,current['pts'])
+            def rate(start, end):
+                return sum(int(p['size']) for p in packets if start*48000 <= p['pts'] < end*48000)*.008/(end-start)
+            self.assertTrue(50 < rate(0,4) < 78)
+            self.assertTrue(22 < rate(5,9) < 44)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
     def test_export_with_windows_logs(self):
         run = Runner.run
         measurements = []

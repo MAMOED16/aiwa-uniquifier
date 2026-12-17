@@ -6,7 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from unicalisator.core import Media, Settings, dimensions, recipe, run_batch, probe, frame_expression, ExportError
+from unicalisator.core import Media, Settings, dimensions, recipe, run_batch, probe, frame_expression, ExportError, video_rate
 
 
 class PlanningTests(unittest.TestCase):
@@ -24,6 +24,16 @@ class PlanningTests(unittest.TestCase):
         for mb in (9, 201):
             with self.assertRaisesRegex(ExportError, 'Целевой размер'):
                 Settings(target_mb=mb, extend=False).validate()
+
+    def test_audio_budget_uses_actual_file_size(self):
+        self.assertGreater(video_rate(30, 600, 60, 3100000), video_rate(30, 600, 60, 9700000))
+        self.assertEqual(video_rate(10, 720, 60, 11520000), 100)
+        self.assertLessEqual(video_rate(30, 600, 60, 3100000)*75000 + 3100000, 30000000)
+
+    def test_workers_all_and_invalid(self):
+        Settings(workers=0, extend=False).validate()
+        with self.assertRaises(ExportError):
+            Settings(workers=-1, extend=False).validate()
 
     def test_recipe_and_frame_schedule(self):
         cfg=Settings(black_frames=True)
