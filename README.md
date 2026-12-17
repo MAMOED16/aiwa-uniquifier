@@ -1,5 +1,7 @@
 # AIWA Uniquifier 1.2.2
 
+![Screenshot](preview.png)
+
 Локальный пакетный экспорт видео в MP4 HEVC с AAC для macOS на Apple Silicon и Windows x64. [Инструкция для команды](docs/running.md).
 
 ## Скачать приложение
