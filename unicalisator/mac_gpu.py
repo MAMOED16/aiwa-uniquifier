@@ -32,11 +32,18 @@ def prepare_layer(rec, temp, runner):
     return dict(rec,overlay=str(layer))
 
 
-def render_video(worker, media, rec, bitrate, output, image, runner, diagnostics=False, no_reordering=False, stage="rendering", preview=False):
-    config = dict(preview=preview,overlay=rec['overlay'],blur=rec['blur'],opacity=rec['opacity'],blend=rec['blend'],noReordering=no_reordering,diagnostics=diagnostics,source=media.path, output=str(output.resolve()), image=str(image.resolve()) if image else None,
+def render_video(worker, media, rec, output, image, runner, diagnostics=False, stage="rendering", preview=False):
+    config = dict(preview=preview,overlay=rec['overlay'],blur=rec['blur'],opacity=rec['opacity'],blend=rec['blend'],diagnostics=diagnostics,source=media.path, output=str(output.resolve()), image=str(image.resolve()) if image else None,
         width=rec['dimensions'][0],height=rec['dimensions'][1],fps=rec['fps'],main=rec['main'],
-        duration=rec['duration'],speed=rec['speed'],videoOffset=media.video_offset,bitrate=bitrate*1000,
+        duration=rec['duration'],speed=rec['speed'],videoOffset=media.video_offset,
         **{key:rec[key] for key in ('contrast','saturation','gamma','brightness','red','blue','black')})
+    if rec.get('quality') is not None:
+        config['quality'] = rec['quality'] / 100
+    if rec.get('slate'):
+        config['slateFrames'] = rec['slate']['packets']
+        config['keySeconds'] = rec['slate']['key_interval'] / 2
+    if rec.get('samples'):
+        config.update(samples=rec['samples'], sampleLength=rec['sample_length'], videoOffset=0)
     path = output.with_suffix('.json')
     path.write_text(json.dumps(config))
     output.unlink(missing_ok=True)

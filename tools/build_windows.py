@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     runtime=root/'runtime'
     runtime.mkdir(parents=True)
     shutil.copy2(exe,root)
+    (root/'Test-NVENC.cmd').write_text(Path('tools/Test-NVENC.cmd').read_text(),encoding='ascii',newline='\r\n')
     with zipfile.ZipFile(cache/'python.zip') as z: z.extractall(runtime)
     (runtime/'python313._pth').write_text('python313.zip\n.\n')
     for package in ('pyside6_essentials','shiboken6'):
@@ -47,4 +48,4 @@ with tempfile.TemporaryDirectory(dir='build') as tmp:
     for name in ('PySide6/plugins/platforms/qwindows.dll','shiboken6/Shiboken.pyd','unicalisator/bin/ffmpeg.exe',
                  'unicalisator/bin/ffprobe.exe','pythonw.exe','unicalisator/assets/piano.mp3','PySide6/QtWidgets.pyd'):
         assert (runtime/name).is_file(),name
-    shutil.make_archive('dist/AIWA-Uniquifier-1.4.0-Windows-x64','zip',tmp,'AIWA Uniquifier')
+    shutil.make_archive('dist/AIWA-Uniquifier-1.5.5-Windows-x64','zip',tmp,'AIWA Uniquifier')

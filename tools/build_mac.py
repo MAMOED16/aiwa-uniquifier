@@ -16,8 +16,8 @@ for path in (shutil.which('ffmpeg'),shutil.which('ffprobe'),build_worker()):
 subprocess.run([*args,str(root/'tools'/'entry.py')],check=True)
 app=root/'dist'/'AIWA Uniquifier.app'
 plist=app/'Contents'/'Info.plist'
-subprocess.run(['plutil','-replace','CFBundleShortVersionString','-string','1.4.0',str(plist)],check=True)
-subprocess.run(['plutil','-replace','CFBundleVersion','-string','140',str(plist)],check=True)
+subprocess.run(['plutil','-replace','CFBundleShortVersionString','-string','1.5.5',str(plist)],check=True)
+subprocess.run(['plutil','-replace','CFBundleVersion','-string','155',str(plist)],check=True)
 subprocess.run(['codesign','--force','--sign','-',str(app)],check=True)
 subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True)
-subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(app),str(root/'dist'/'AIWA-Uniquifier-1.4.0-macOS-arm64.zip')],check=True)
+subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(app),str(root/'dist'/'AIWA-Uniquifier-1.5.5-macOS-arm64.zip')],check=True)

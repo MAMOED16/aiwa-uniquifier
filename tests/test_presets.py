@@ -39,6 +39,9 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(w.workers.text(), 'Все')
         self.assertEqual(w.settings().workers, 0)
         self.assertIs(w.settings().speech_mono, False)
+        self.assertEqual(w.settings().mode,'fast')
+        w.mode.setCurrentIndex(1)
+        self.assertNotIn('compact_tail', bar.controls)
         w.speech_mono.setCurrentIndex(1)
         w.count.setValue(4)
         w.workers.setValue(7)
@@ -47,7 +50,7 @@ class PresetTests(unittest.TestCase):
         w.size_mb.setValue(10)
         w.fps.setValue(50)
         w.speed.setValue(2)
-        w.encoder.setCurrentIndex(2)
+        self.assertEqual(w.settings().encoder, "libx265")
         w.device.setCurrentIndex(1)
         w.black.setChecked(False)
         w.blur_on.setChecked(True)
@@ -75,6 +78,8 @@ class PresetTests(unittest.TestCase):
         self.assertEqual(fresh.settings(), replace(cfg, seed=fresh.batch_seed))
         self.assertEqual(fresh.settings().target_mb, 10)
         self.assertIs(fresh.settings().speech_mono, True)
+        self.assertEqual(fresh.settings().mode,'quality')
+        self.assertTrue(fresh.settings().compact_tail)
         self.assertIsNone(fresh.sample.currentData())
         self.assertTrue(fresh.blur.isEnabled())
         self.assertFalse(fresh.presets.dirty)
@@ -122,13 +127,25 @@ class PresetTests(unittest.TestCase):
     def test_existing_presets_keep_stereo_and_explicit_worker_count(self):
         prefs = self.window.prefs
         prefs.setValue(ACTIVE, 'legacy')
-        prefs.setValue(ITEMS + '/legacy', json.dumps(dict(name='Old', values=dict(workers=3, size_mb=50))))
+        prefs.setValue(ITEMS + '/legacy', json.dumps(dict(name='Old', values=dict(workers=3, size_mb=50, compact_tail=False))))
         prefs.sync()
         w = self.open_window()
         self.assertEqual((w.workers.value(), w.size_mb.value(), w.settings().speech_mono), (3, 50, False))
+        self.assertTrue(w.settings().compact_tail)
+        self.assertFalse(w.presets.dirty)
         w.workers.setValue(0)
         w.presets.save.click()
         self.assertEqual(self.open_window().workers.text(), 'Все')
+
+    def test_legacy_encoder_selection(self):
+        prefs = self.window.prefs
+        prefs.setValue(ACTIVE, 'old')
+        for encoder, mode in [('libx265','quality'),('hevc_nvenc','fast'),('auto','fast')]:
+            prefs.setValue(ITEMS + '/old', json.dumps(dict(name='Old', values=dict(encoder=encoder))))
+            prefs.sync()
+            w = self.open_window()
+            self.assertEqual(w.settings().mode, mode)
+            self.assertFalse(w.presets.dirty)
 
     def test_copy_rename_revert_delete(self):
         w = self.window

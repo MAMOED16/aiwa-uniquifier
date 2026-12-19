@@ -1,4 +1,4 @@
-# AIWA Uniquifier 1.4.0
+# AIWA Uniquifier 1.5.5
 
 ![Screenshot_v1.4.0](preview.png)
 
@@ -8,14 +8,16 @@
 
 По умолчанию все варианты обрабатываются параллельно. Для речевых роликов доступен [экономный режим моно](docs/running.md#звук-и-размер-файла).
 
+В [быстром режиме](docs/running.md#режимы-экспорта) приложение подбирает качество для Apple VideoToolbox или NVIDIA NVENC с учётом размера заставки. В режиме «Качество» видео кодируется в два прохода с помощью x265. Статичная заставка автоматически кодируется с частотой 2 FPS. На Windows можно [сравнить NVENC и x265](docs/running.md#сравнение-nvenc-на-windows).
+
 ## Скачать приложение
 
 Откройте [последний релиз](https://github.com/MAMOED16/aiwa-uniquifier/releases/latest) и выберите ZIP для своей системы в разделе **Assets**.
 
-| Система | Архив версии 1.4.0 |
+| Система | Архив версии 1.5.5 |
 |---|---|
-| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.4.0/AIWA-Uniquifier-1.4.0-macOS-arm64.zip) |
-| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.4.0/AIWA-Uniquifier-1.4.0-Windows-x64.zip) |
+| macOS на Apple Silicon | [Скачать для Mac](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.5.5/AIWA-Uniquifier-1.5.5-macOS-arm64.zip) |
+| Windows x64 | [Скачать для Windows](https://github.com/MAMOED16/aiwa-uniquifier/releases/download/v1.5.5/AIWA-Uniquifier-1.5.5-Windows-x64.zip) |
 
 Распакуйте архив целиком. На Mac перенесите приложение в «Программы». На Windows запустите `AIWA Uniquifier.exe`, оставив папку `runtime` рядом. Подробности установки и статус проверки сборок доступны в [инструкции](docs/running.md#установка).
 

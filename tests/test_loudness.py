@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from unicalisator.core import (
-    ExportError, Runner, Settings, loudness_json, normalize_filter, run_batch,
+    ExportError, Runner, Settings, checked_audio, loudness_json, normalize_filter, run_batch,
 )
 
 
@@ -21,6 +21,18 @@ class LoudnessTests(unittest.TestCase):
                 data = json.dumps(self.report, indent=2).replace("\n", newline)
                 log = '[Parsed_loudnorm_0] ' + data + '\r\nFinished {"frames":1} {end}'
                 self.assertEqual(loudness_json(log), self.report)
+
+    @patch("unicalisator.core.encode_audio", return_value=Path("track.m4a"))
+    def test_peak_overshoot_retries_only_pcm_to_aac(self, encode):
+        runner = Runner(None, lambda _: None)
+        loud = json.dumps(dict(self.report, input_tp="-0.82"))
+        safe = json.dumps(dict(self.report, input_tp="-1.95"))
+        with patch.object(runner, "run", side_effect=[loud, loud, safe, safe]):
+            _, _, levels = checked_audio("original.wav", None, dict(main=2, duration=2, index=1), True, runner)
+        self.assertEqual(levels["input_tp"], "-1.95")
+        self.assertEqual(encode.call_count, 2)
+        self.assertEqual(encode.call_args.args[0], "original.wav")
+        self.assertAlmostEqual(encode.call_args.args[-1], -1.18)
 
     def test_silence(self):
         silent = dict(self.report, input_i="-inf", input_tp="-inf", target_offset="inf")
@@ -59,8 +71,8 @@ class LoudnessTests(unittest.TestCase):
         run = Runner.run
         measurements = []
 
-        def windows_log(runner, args, duration=0, index=0, stage="processing"):
-            log = run(runner, args, duration, index, stage)
+        def windows_log(runner, args, duration=0, index=0, stage="processing", **kwargs):
+            log = run(runner, args, duration, index, stage, **kwargs)
             if stage in ("audio_analysis", "audio_check", "peak_check"):
                 measurements.append(stage)
                 return log.replace("\r\n", "\n").replace("\n", "\r\n")

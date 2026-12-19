@@ -49,6 +49,7 @@ def smoke(app,window):
                         '-frames:v','1',str(root/'layer.png')],check=True,creationflags=PROCESS_FLAGS)
         window.opacity.setValue(30)
         window.size_mb.setValue(10)
+        assert window.settings().mode=='fast' and window.settings().compact_tail
         assert window.workers.text()=='Все' and not window.settings().speech_mono
         window.speech_mono.setCurrentIndex(1)
         cfg=window.settings()
@@ -75,5 +76,15 @@ def smoke(app,window):
         assert not result['failed'],result['failed']
         assert len(result['completed'])==3
         assert all(p.suffix=='.mp4' for p in (root/'out').rglob('*') if p.is_file())
+        if result['encoder'] in ('hevc_videotoolbox','hevc_nvenc'):
+            window.mode.setCurrentIndex(1)
+            test=replace(window.settings(),duration_min=18,duration_max=18,music=str(paths[0]))
+            quality=run_batch(paths[0],root/'quality',test)
+            assert not quality['failed'],quality['failed']
+            report=quality['reports'][quality['completed'][0]]
+            assert all(r['rate_control']['quality'] is not None for r in result['reports'].values())
+            assert report['encoder']=='libx265' and report['rate_control']['passes']==2
+            assert any(t['stage']=='x265_analysis' for t in report['stage_timings'])
+            assert report['rate_control']['compact'],report['rate_control']
         window.close()
         return 0

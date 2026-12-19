@@ -17,13 +17,18 @@ def main():
     p.add_argument('--speech-mono', action='store_true', help='Моно AAC, речь 64 кбит/с, заставка 32 кбит/с')
     p.add_argument('--target-mb', type=int)
     p.add_argument('--fps', type=int)
+    p.add_argument('--mode', choices=['fast', 'quality'], help='fast — Apple Q или NVENC CQ, quality — x265 в два прохода')
+    p.add_argument('--cfr', action='store_true', help='Постоянный FPS в том числе на заставке')
     p.add_argument('--no-tail',action='store_true')
     args = p.parse_args()
     values = json.loads(args.settings.read_text()) if args.settings else {}
     values.pop('seed',None)
+    if args.mode is not None:
+        values.pop('encoder', None)
+    if args.cfr: values['compact_tail']=False
     if args.no_tail: values['extend']=False
     if args.speech_mono: values['speech_mono']=True
-    for key in ('variants','short_side','workers','target_mb','fps'):
+    for key in ('variants','short_side','workers','target_mb','fps','mode'):
         if getattr(args,key) is not None:
             values[key] = getattr(args,key)
     cancel = threading.Event()

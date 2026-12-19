@@ -70,7 +70,7 @@ class PresetBar(QWidget):
         self.window = window
         self.prefs = window.prefs
         self.controls = {key: getattr(window, key) for key in (
-            'count', 'workers', 'resolution', 'size_mb', 'speech_mono', 'fps', 'speed', 'encoder', 'device',
+            'count', 'workers', 'resolution', 'size_mb', 'mode', 'speech_mono', 'fps', 'speed', 'device',
             'black', 'blur_on', 'blur', 'blend', 'opacity', 'extend', 'dmin', 'dmax', 'pitch')}
         self.controls.update(window.grade)
         # Store the built-in track as the symbolic name shown by FileField.
@@ -137,6 +137,8 @@ class PresetBar(QWidget):
                     if not isinstance(name, str) or not name.strip() or not isinstance(values, dict):
                         continue
                     data = {key: values.get(key, default) for key, default in self.defaults.items()}
+                    if 'mode' not in values and values.get('encoder') == 'libx265':
+                        data['mode'] = 'quality'
                     if all(valid_value(self.controls[key], value) for key, value in data.items()):
                         self.items[uid] = (name, data)
                 except (TypeError, KeyError, ValueError):

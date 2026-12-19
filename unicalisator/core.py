@@ -91,6 +91,8 @@ class Settings:
     blend: str = "normal"
     blur: float = 0
     device: str = "random"
+    mode: str = "fast"
+    compact_tail: bool = True
     encoder: str = "auto"
     mac_gpu: bool = True
     diagnostics: bool = False
@@ -126,6 +128,8 @@ class Settings:
             raise ExportError("Длительность размытия от 0,1 до 2 секунд.")
         for name in COLOR_DEFAULTS:
             bounds(getattr(self, name))
+        if self.mode not in ("fast", "quality"):
+            raise ExportError("Неизвестный режим экспорта.")
         if self.encoder not in ("auto", "hevc_videotoolbox", "hevc_nvenc", "libx265"):
             raise ExportError("Неизвестный кодировщик.")
         if self.extend and not Path(self.music).is_file():
@@ -239,11 +243,11 @@ class Runner:
         self.records = []
         self.records_lock = threading.Lock()
 
-    def run(self, args: list[str], duration=0, index=0, stage="processing") -> str:
+    def run(self, args: list[str], duration=0, index=0, stage="processing", *, cwd=None) -> str:
         cmd = [binary("ffmpeg"), "-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", *args]
-        return self.command(cmd, duration, index, stage)
+        return self.command(cmd, duration, index, stage, cwd=cwd)
 
-    def command(self, cmd, duration=0, index=0, stage="processing"):
+    def command(self, cmd, duration=0, index=0, stage="processing", *, cwd=None):
         if self.cancel.is_set():
             raise Cancelled("Отменено")
         with tempfile.TemporaryDirectory(prefix="unicalisator-process-") as process_dir, \
@@ -251,7 +255,7 @@ class Runner:
              open(Path(process_dir)/"progress", "rb") as reader, \
              tempfile.TemporaryFile(mode="w+b") as err:
             began = time.monotonic()
-            p = subprocess.Popen(cmd, stdout=out, stderr=err, creationflags=PROCESS_FLAGS)
+            p = subprocess.Popen(cmd, stdout=out, stderr=err, cwd=cwd, creationflags=PROCESS_FLAGS)
             self.emit(dict(stage='process_started', phase=stage, index=index, pid=p.pid))
             offset = 0
             try:
@@ -310,36 +314,39 @@ def encoder_error(enc: str, log: str) -> str:
 
 
 def choose_encoder(cfg: Settings, runner: Runner) -> str:
-    candidates = [cfg.encoder] if cfg.encoder != "auto" else (
-        ["hevc_videotoolbox", "libx265"] if platform.system() == "Darwin" else ["hevc_nvenc", "libx265"])
-    errors = []
-    for enc in candidates:
-        try:
-            # Tiny frames can fail NVENC initialization even on supported cards.
-            size = "1280x720" if enc == "hevc_nvenc" else "128x128"
-            runner.run(["-v", "error", "-f", "lavfi", "-i", f"color=s={size}:r=30",
-                        "-frames:v", "3", "-an", *encoder_args(enc, 1500), "-f", "null", "-"],
-                       stage="encoder_probe")
-            runner.emit(dict(stage="encoder", encoder=enc, fallback_reason="\n\n".join(errors)))
-            return enc
-        except Cancelled:
-            raise
-        except ExportError as exc:
-            errors.append(encoder_error(enc, str(exc)))
-            runner.emit(dict(stage="encoder_unavailable", encoder=enc, error=errors[-1]))
-    raise ExportError("Не удалось запустить кодировщик HEVC.\n\n" + "\n\n".join(errors))
-
-
-def encoder_args(encoder: str, kbps: int) -> list[str]:
-    base = ["-c:v", encoder, "-b:v", f"{kbps}k", "-pix_fmt", "yuv420p"]
-    if encoder == "hevc_nvenc":
-        base += ["-preset", "p5", "-rc", "vbr", "-spatial-aq", "1",
-                 "-maxrate:v", f"{round(kbps*1.1)}k", "-bufsize:v", f"{2*kbps}k"]
-    elif encoder == "hevc_videotoolbox":
-        base += ["-allow_sw", "0"]
+    if cfg.mode == "quality" or cfg.encoder == "libx265":
+        enc = "libx265"
+    elif cfg.encoder == "auto":
+        enc = "hevc_videotoolbox" if platform.system() == "Darwin" else "hevc_nvenc"
     else:
-        base += ["-preset", "veryfast", "-x265-params", "pools=3:frame-threads=2:log-level=error"]
-    return base
+        enc = cfg.encoder
+    if enc == "hevc_videotoolbox" and (not cfg.mac_gpu or platform.system() != "Darwin"):
+        raise ExportError("Для Apple Q нужны macOS и Metal.")
+    # Use HD dimensions for NVENC. The native Apple worker requires hardware.
+    options = {
+        "hevc_nvenc": nvenc_args(28),
+        "hevc_videotoolbox": ["-c:v", enc, "-allow_sw", "0", "-q:v", "55"],
+        "libx265": ["-c:v", enc, "-preset", "medium", "-x265-params", "log-level=error:pools=2"],
+    }[enc]
+    size = "1280x720" if enc == "hevc_nvenc" else "128x128"
+    try:
+        runner.run(["-v", "error", "-f", "lavfi", "-i", f"color=s={size}:r=30",
+                    "-frames:v", "3", "-an", *options, "-f", "null", "-"], stage="encoder_probe")
+    except Cancelled:
+        raise
+    except ExportError as exc:
+        detail = encoder_error(enc, str(exc))
+        runner.emit(dict(stage="encoder_unavailable", encoder=enc, error=detail))
+        if enc != "libx265":
+            detail += "\nДля экспорта на CPU выберите режим «Качество»."
+        raise ExportError(detail) from exc
+    runner.emit(dict(stage="encoder", encoder=enc))
+    return enc
+
+
+def nvenc_args(cq: int) -> list[str]:
+    return ["-c:v", "hevc_nvenc", "-pix_fmt", "yuv420p", "-preset", "p5",
+            "-rc", "vbr", "-b:v", "0", "-cq", str(cq), "-bf", "3", "-spatial-aq", "1"]
 
 
 def loudness_json(log: str, stage: str = "Измерение громкости") -> dict:
@@ -386,7 +393,7 @@ def normalize_filter(measure: dict, target: float) -> str:
     level = float(measure['input_i'])
     if not math.isfinite(level) or level < -60:
         return "anull"
-    return (f"loudnorm=I={target}:TP=-1.5:LRA=11:measured_I={measure['input_i']}:"
+    return (f"loudnorm=I={target}:TP=-2.5:LRA=11:measured_I={measure['input_i']}:"
             f"measured_TP={measure['input_tp']}:measured_LRA={measure['input_lra']}:"
             f"measured_thresh={measure['input_thresh']}:offset={measure['target_offset']}:linear=true")
 
@@ -405,11 +412,11 @@ def prepare_music(source: Path, target: Path, runner: Runner):
              f"[y]atrim=start={duration-cross}:end={duration},asetpts=PTS-STARTPTS[end];"
              f"[z]atrim=end={cross},asetpts=PTS-STARTPTS[start];"
              f"[end][start]acrossfade=d={cross}:c1=tri:c2=tri[join];"
-             "[body][join]concat=n=2:v=0:a=1,loudnorm=I=-22:TP=-1.5:LRA=11,aresample=48000[out]")
+             "[body][join]concat=n=2:v=0:a=1,loudnorm=I=-22:TP=-2.5:LRA=11,aresample=48000[out]")
     runner.run(["-i", str(source.resolve()), "-filter_complex", graph, "-map", "[out]", "-c:a", "pcm_s16le", str(target)])
 
 
-def encode_audio(audio, music, rec, mono, runner):
+def encode_audio(audio, music, rec, mono, runner, gain_db=0):
     """Create a single AAC track before allocating the remaining bytes to video."""
     root = audio.parent
     index, main, duration = rec['index'], rec['main'], rec['duration']
@@ -421,10 +428,11 @@ def encode_audio(audio, music, rec, mono, runner):
     split = min(samples, math.ceil(main*48000/1024)*1024) if mono else round(main*48000)
     tail = (samples-split)/48000
     args = ['-i',str(audio)]
-    filters = [f'[0:a]apad,atrim=end_sample={split},asetpts=PTS-STARTPTS[voice]']
+    gain = f'volume={gain_db:.3f}dB,' if gain_db else ''
+    filters = [f'[0:a]{gain}apad,atrim=end_sample={split},asetpts=PTS-STARTPTS[voice]']
     if tail > 0:
         args += ['-stream_loop','-1','-i',str(music)]
-        filters.append(f'[1:a]atrim=end_sample={samples-split},asetpts=PTS-STARTPTS,'
+        filters.append(f'[1:a]{gain}atrim=end_sample={samples-split},asetpts=PTS-STARTPTS,'
                        f'afade=t=in:d={min(.3,tail/2)},afade=t=out:st={max(0,tail-.5)}:d={min(.5,tail)}[music]')
     separate = mono and tail > 0
     if tail > 0 and not separate:
@@ -451,6 +459,26 @@ def encode_audio(audio, music, rec, mono, runner):
         runner.run(['-copyts','-f','concat','-i',str(manifest),'-c:a','copy',str(track)],
                    duration,index,'audio_assembly')
     return track
+
+
+def checked_audio(audio, music, rec, mono, runner):
+    """Check the exact AAC packets that will be stream-copied into the MP4."""
+    main, duration, index = rec['main'], rec['duration'], rec['index']
+    gain = 0
+    for attempt in range(3):
+        track = encode_audio(audio, music, rec, mono, runner, gain)
+        log = runner.run(['-i', str(track), '-t', str(main), '-vn', '-af',
+                          'loudnorm=print_format=json', '-f', 'null', '-'], main, index, 'audio_check')
+        levels = loudness_json(log, 'Проверка громкости основного ролика')
+        log = runner.run(['-i', str(track), '-vn', '-af', 'loudnorm=print_format=json',
+                          '-f', 'null', '-'], duration, index, 'peak_check')
+        whole = loudness_json(log, 'Проверка пиков AAC')
+        peak = float(whole['input_tp'])
+        if peak <= -1:
+            return track, levels, whole
+        # Lossy encoding can overshoot the PCM ceiling. Retry from PCM only.
+        gain -= peak + 2
+    raise ExportError(f"Пики AAC выше допустимых: {peak} dBTP.")
 
 
 def video_rate(target_mb, duration, fps, audio_bytes):
@@ -482,7 +510,7 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
     i = rec['index']
     runner.emit(dict(index=i, stage="audio_analysis", progress=0))
     with tempfile.TemporaryDirectory(prefix=f".variant-{i}-", dir=target.parent.parent) as tmp:
-        temp = Path(tmp)
+        temp = Path(tmp).resolve()
         audio = temp / 'audio.wav'
         layout = 'mono' if cfg.speech_mono else 'stereo'
         # A mono signal played through two speakers gains about 3 LU.
@@ -491,35 +519,42 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
             runner.run(["-f", "lavfi", "-i", f"anullsrc=r=48000:cl={layout}", "-t", str(rec['main']), "-c:a", "pcm_s16le", str(audio)])
         else:
             base = audio_base(media, rec) + f",aformat=channel_layouts={layout}"
-            log = runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+f",loudnorm=I={loudness}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"], rec['main'], i, "audio_analysis")
+            log = runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+f",loudnorm=I={loudness}:TP=-2.5:LRA=11:print_format=json", "-f", "null", "-"], rec['main'], i, "audio_analysis")
             measured = loudness_json(log, "Анализ звука исходника")
             runner.run(["-i", media.path, "-map", f"0:{media.audio_index}", "-af", base+','+normalize_filter(measured, loudness), "-ar", "48000", "-c:a", "pcm_s16le", str(audio)], rec['main'], i, "audio_normalization")
         w, h = rec['dimensions']
         fps, main, duration = rec['fps'], rec['main'], rec['duration']
         tail = duration-main
+        from .hardware import encode_video, slate_plan, slate_mux_args
+        if tail > 0:
+            rec = dict(rec, image=cfg.image)
+        plan = slate_plan(rec) if cfg.compact_tail and cfg.cache_tail and tail > 0 else None
+        if plan:
+            rec = dict(rec, black=[n for n in rec['black'] if n < round(main*fps)])
         loop_music = shared_music
         if tail > 0 and not loop_music:
             loop_music = temp/'music-loop.wav'
             prepare_music(Path(cfg.music), loop_music, runner)
-        track = encode_audio(audio, loop_music, rec, cfg.speech_mono, runner)
-        inputs = ["-i", media.path, "-i", str(track)]
+        track, levels, whole_levels = checked_audio(audio, loop_music, rec, cfg.speech_mono, runner)
+        inputs = ["-i", media.path]
         native_image = None
         if metal_worker and tail > 0 and cfg.image:
             native_image = temp/'tail.png'
             runner.run(['-i',str(Path(cfg.image).resolve()),'-vf',f'scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1','-frames:v','1',str(native_image)])
-        main_filter = (f"[0:{media.video_index}]setpts=PTS-STARTPTS,scale={w}:{h},setsar=1,"
+        main_filter = (f"[0:{media.video_index}]setpts=PTS-STARTPTS,scale={w}:{h}:flags=lanczos:out_range=tv,setsar=1,"
                        f"tpad=start_duration={media.video_offset}:start_mode=clone:stop_duration={media.duration}:stop_mode=clone,"
                        f"trim=duration={media.duration},setpts=PTS/{rec['speed']},fps={fps},"
                        f"tpad=stop_duration=1:stop_mode=clone,trim=duration={main},"
                        f"{grade(rec)},format=yuv420p[vmain]")
         filters = [main_filter]
         if tail > 0:
-            if cfg.image:
-                inputs += ["-loop", "1", "-framerate", str(fps), "-i", str(Path(cfg.image).resolve())]
-                filters += [f"[2:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p,trim=duration={tail},setpts=PTS-STARTPTS[tail]"]
-            else:
-                inputs += ["-f", "lavfi", "-i", f"color=c=0x182335:s={w}x{h}:r={fps}:d={tail}"]
-                filters += ["[2:v]setpts=PTS-STARTPTS[tail]"]
+            # Keep the nominal rate through the effects graph. Only produce
+            # the required slate frames, then assign their real timestamps.
+            trim = f"end_frame={plan['packets']}" if plan else f'duration={tail}'
+            from .segments import slate_input
+            tail_inputs, still = slate_input(rec, 1, trim, 'tail')
+            inputs += tail_inputs
+            filters.append(still)
             filters += ["[vmain][tail]concat=n=2:v=1:a=0[vjoined]"]
         else:
             filters += ["[vmain]null[vjoined]"]
@@ -529,51 +564,37 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
                 from .mac_gpu import prepare_layer
                 rec=prepare_layer(rec,temp,runner)
             else:
-                layer_index = 3 if tail > 0 else 2
+                layer_index = 2 if tail > 0 else 1
                 inputs += ['-i',str(Path(cfg.overlay).resolve())]
         if not metal_worker:
             filters += effects_graph(rec,layer_index)
         black = frame_expression(rec['black'])
         filters += [f"[styled]drawbox=color=black:t=fill:enable='{black}'[vout]" if rec['black'] else "[styled]null[vout]"]
+        if plan and not metal_worker:
+            frames, start = plan['frames'], plan['start']
+            filters[-1] = filters[-1].removesuffix('[vout]') + (
+                f",settb=1/600000,setpts='if(lt(N,{frames}),round(N*600000/{fps}),"
+                f"{start}+(N-{frames})*{plan['step']})'[vout]")
         graph = temp/'graph.txt'
         graph.write_text(';\n'.join(filters))
         kbps = video_rate(cfg.target_mb, duration, fps, track.stat().st_size)
         part = temp/'result.mp4'
         tags = metadata_args(rec['device'])
-        runner.emit(dict(index=i, stage="rendering", bitrate_kbps=kbps, progress=0))
         video = temp/'video.mp4'
-        segmented = False
         if metal_worker:
             from .mac_gpu import render_video
-            from .segments import render_segmented, IncompatibleSegments
-            if cfg.cache_tail and tail > 0:
-                try:
-                    native_log = render_segmented(metal_worker, media, rec, kbps, video, native_image, runner, cfg.diagnostics)
-                except IncompatibleSegments as exc:
-                    runner.emit(dict(index=i,stage='tail_cache_fallback',reason=str(exc)))
-                    native_log = render_video(metal_worker, media, rec, kbps, video, native_image, runner, cfg.diagnostics)
-            else:
-                native_log = render_video(metal_worker, media, rec, kbps, video, native_image, runner, cfg.diagnostics)
-        elif (cfg.cache_tail and tail >= 20 and main >= rec['blur']
-              and media.color_space in ('bt709', 'unknown', 'bt470bg', 'smpte170m')
-              and enc in ('hevc_nvenc', 'libx265')):
-            from .segments import render_ffmpeg_segments, IncompatibleSegments
-            try:
-                render_ffmpeg_segments(media, rec, kbps, video, cfg.image, runner, enc, main_filter)
-                segmented = True
-            except Cancelled:
-                raise
-            except (IncompatibleSegments, ExportError, subprocess.TimeoutExpired) as exc:
-                # Retry the ordinary graph with the same encoder, never switch to CPU here.
-                runner.emit(dict(index=i,stage='tail_cache_fallback',reason=str(exc)))
-        if metal_worker or segmented:
-            runner.emit(dict(index=i,stage='muxing',progress=0))
-            runner.run(['-i',str(video),'-i',str(track),'-map','0:v:0','-map','1:a:0',
-                '-c','copy','-tag:v','hvc1','-t',str(duration),*tags,str(part)],duration,i,'muxing')
+            def encode(segment, rate, path, stage):
+                return render_video(metal_worker, media, segment, path, native_image,
+                                    runner, cfg.diagnostics, stage=stage)
         else:
-            runner.run([*inputs, "-filter_complex_threads", "2", "-/filter_complex", str(graph), "-map", "[vout]", "-map", "1:a:0",
-                        *encoder_args(enc, kbps), "-tag:v", "hvc1", "-c:a", "copy", *tags,
-                        "-fps_mode", "cfr", "-r", str(fps), "-t", str(duration), str(part)], duration, i, "rendering")
+            from .segments import ffmpeg_encoder
+            encode = ffmpeg_encoder(media, rec, runner, enc, main_filter,
+                                    inputs, graph, cfg.workers)
+        native_log, control = encode_video(media, rec, enc, kbps, video, runner, encode, plan)
+        finish = slate_mux_args(plan) if plan else []
+        runner.emit(dict(index=i,stage='muxing',progress=0))
+        runner.run(['-i',str(video),'-i',str(track),'-map','0:v:0','-map','1:a:0',
+            '-c','copy',*finish,'-tag:v','hvc1','-t',str(duration),*tags,str(part)],duration,i,'muxing')
         runner.emit(dict(index=i, stage="validating", progress=0))
         actual, metadata = probe(part)
         v = next(s for s in metadata['streams'] if s['codec_type']=='video')
@@ -584,28 +605,26 @@ def render(media: Media, cfg: Settings, rec: dict, enc: str, target: Path,
             raise ExportError("Длительность звуковой дорожки не соответствует плану.")
         if v['codec_name'] != 'hevc' or (actual.width, actual.height) != (w,h):
             raise ExportError("Выходной кодек или размеры не соответствуют плану.")
-        if abs(actual.fps-fps) > max(.001, fps/(max(1,duration)*500000)):
+        if plan:
+            from .hardware import verify_timing
+            verify_timing(part, plan, v)
+        elif abs(actual.fps-fps) > max(.001, fps/(max(1,duration)*500000)):
             raise ExportError("Выходной FPS не соответствует плану.")
+        if abs(actual.video_duration-duration) > 1/fps + .005:
+            raise ExportError('Длительность видеодорожки не соответствует плану.')
         if abs(actual.duration-duration) > 1/fps + 1024/48000 + .005:
             raise ExportError(f"Длительность результата не соответствует плану: {actual.duration} / {duration}.")
         # Full verification is faster with the software decoder on Apple Silicon.
         # Limit threads across concurrent variants; keep decoding every frame.
         decode_args = ['-threads', str(min(6, max(1, (os.cpu_count() or 4)//cfg.workers)))]
-        runner.run(["-v", "error", "-xerror", *decode_args, "-i", str(part), '-map','0:v:0','-an', "-f", "null", "-"], duration, i, "validating")
-        audio_log = runner.run(["-i", str(part), "-t", str(main), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], main, i, "audio_check")
-        levels = loudness_json(audio_log, "Проверка громкости основного ролика")
-        whole_log = runner.run(["-i", str(part), "-vn", "-af", "loudnorm=print_format=json", "-f", "null", "-"], duration, i, "peak_check")
-        whole_levels = loudness_json(whole_log, "Проверка пиков готового файла")
-        peak = float(whole_levels['input_tp'])
-        if math.isfinite(peak) and peak > -1:
-            raise ExportError(f"Пики AAC выше допустимых: {peak} dBTP.")
+        runner.run(["-v", "error", "-xerror", *decode_args, "-i", str(part), '-map','0:v:0','-an', '-fps_mode','passthrough', "-f", "null", "-"], duration, i, "validating")
         report = dict(schema_version=1, source_sha256=source_hash, output_sha256=digest(part),
-                      recipe=dict(rec,overlay=cfg.overlay), settings=asdict(cfg), encoder=enc, video_backend='metal_videotoolbox' if metal_worker else 'ffmpeg', cached_ffmpeg_tail=segmented, hardware_log=native_log if metal_worker else None, bytes=part.stat().st_size,
+                      recipe=dict(rec,overlay=cfg.overlay), settings=asdict(cfg), encoder=enc, video_backend='metal_videotoolbox' if metal_worker else 'ffmpeg', rate_control=control, cached_ffmpeg_tail=False, hardware_log=native_log if metal_worker else None, bytes=part.stat().st_size,
                       elapsed_seconds=time.monotonic()-started, audio_measurements=levels, whole_audio_measurements=whole_levels,
                       stage_timings=[r for r in runner.records if r['index']==i],
                       native_metrics=next((json.loads(line.split('=',1)[1]) for line in native_log.splitlines() if line.startswith('NATIVE_METRICS=')),None) if metal_worker else None,
                       probe=metadata, validation=dict(full_decode=True, target_mb=cfg.target_mb, geometry=True, duration=True),
-                      limitations=["A/V sync requires marker test; not inferred from stream durations", "Interpolation disabled; CFR repeats/drops frames"])
+                      limitations=["A/V sync requires marker test; not inferred from stream durations", "Interpolation disabled; compact slates use variable frame durations"])
         if runner.cancel.is_set():
             raise Cancelled("Отменено")
 
@@ -618,6 +637,9 @@ def run_batch(source, output: Path, cfg: Settings, emit=lambda event: None,
               cancel: threading.Event | None = None) -> dict:
     """One global worker pool, scheduled by variant first for fairness across files."""
     cfg.validate()
+    # Accept explicit CPU selections from older CLI settings as two-pass exports.
+    if cfg.encoder == 'libx265' or cfg.mode == 'quality':
+        cfg = replace(cfg, mode='quality', encoder='libx265')
     cancel = cancel or threading.Event()
     runner = Runner(cancel, emit)
     sources = [Path(source)] if isinstance(source,(str,Path)) else list(map(Path,source))

@@ -192,11 +192,9 @@ class Window(QWidget):
         logo.setDevicePixelRatio(3)
         mark.setPixmap(logo)
         self.backend=label('MP4   /   HEVC   +   AAC','chip')
-        self.encoder_info=button('Почему CPU?',self.show_encoder_info,'link')
-        self.encoder_info.hide()
         title=label('AIWA Uniquifier','logo')
         title.setContentsMargins(0,4,0,0)
-        header=row(root,mark,title,None,self.encoder_info,self.backend)
+        header=row(root,mark,title,None,self.backend)
         content=QHBoxLayout()
         content.setSpacing(14)
         root.addLayout(content,1)
@@ -266,9 +264,11 @@ class Window(QWidget):
         row(exp,'Звук',None,self.speech_mono)
         self.fps=slider(exp,'Частота кадров',25,90,60,lambda v:f'{v} FPS')
         self.speed=slider(exp,'Изменение скорости',0,10,5,lambda v:f'±{v}%')
-        self.encoder=combo([('Автоматически','auto'),('Apple VideoToolbox','hevc_videotoolbox'),('NVIDIA NVENC','hevc_nvenc'),('CPU · x265','libx265')])
-        self.encoder.currentIndexChanged.connect(self.refresh)
-        row(exp,'Кодировщик',None,self.encoder)
+        hardware='Apple Q' if sys.platform=='darwin' else 'NVENC CQ'
+        self.mode=combo([(f'Быстрый · {hardware}','fast'),('Качество · x265 ×2','quality')])
+        self.mode.setToolTip('Быстрый — аппаратное кодирование с подбором качества. Качество — два прохода x265 на CPU, занимает больше времени.')
+        self.mode.currentIndexChanged.connect(self.refresh)
+        row(exp,'Режим экспорта',None,self.mode)
         self.device=combo([('Случайный смартфон','random')]+[(x,x) for x in DEVICES]+[('Без профиля','none')])
         row(exp,'Метаданные',None,self.device)
         self.device.setToolTip('Записывает выбранную модель и синтетическую дату за последние 7 дней в теги MP4.')
@@ -476,7 +476,8 @@ class Window(QWidget):
         return Settings(seed=self.batch_seed,variants=self.count.value(),workers=self.workers.value(),short_side=self.resolution.currentData(),
             fps=self.fps.value(),target_mb=self.size_mb.value(),speech_mono=self.speech_mono.currentData(),
             speed_min=1-delta,speed_max=1+delta,
-            encoder=self.encoder.currentData(),device=self.device.currentData(),black_frames=self.black.isChecked(),
+            mode=self.mode.currentData(),
+            encoder="libx265" if self.mode.currentData()=="quality" else "auto",device=self.device.currentData(),black_frames=self.black.isChecked(),
             extend=self.extend.isChecked(),music=self.music.text(),image=self.image.text() if self.extend.isChecked() else '',
             duration_min=self.dmin.value(),duration_max=self.dmax.value(),pitch_cents=self.pitch.value(),
             blur=self.blur.value()/10 if self.blur_on.isChecked() else 0,overlay=self.overlay.text(),
@@ -493,7 +494,6 @@ class Window(QWidget):
             self.values={(n,i):0 for n in range(len(paths)) for i in range(1,cfg.variants+1)}
             for n,path in enumerate(paths): self.files.item(n).setText(path.name)
             self.progress.setValue(0)
-            self.encoder_info.hide()
             self.backend.setText('Проверка HEVC…')
             self.backend.setToolTip('')
             self.status.setText('Подготовка файлов…')
@@ -508,31 +508,27 @@ class Window(QWidget):
             self.worker.start()
         except Exception as exc: self.on_error(str(exc))
 
-    def show_encoder_info(self):
-        box=QMessageBox(self)
-        box.setWindowTitle('Выбор кодировщика')
-        box.setTextFormat(Qt.PlainText)
-        box.setText('Аппаратный кодировщик недоступен. Автоматически выбран CPU · x265.\n\n'
-                    +self.backend.toolTip())
-        box.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        box.exec()
-
     def on_event(self,e):
         stage=e['stage']
         if stage=='encoder':
-            reason=e.get('fallback_reason','')
-            self.backend.setText(ENCODER_NAMES[e['encoder']]+'   /   HEVC')
-            self.backend.setToolTip(reason)
-            self.encoder_info.setVisible(bool(reason))
+            self.backend.setText('x265 · 2 прохода / HEVC' if e['encoder']=='libx265'
+                                 else ENCODER_NAMES[e['encoder']]+'   /   HEVC')
+            self.backend.setToolTip('')
+        if stage=='rate_control' and e.get('quality') is not None and self.count.value()*self.files.count()==1:
+            unit = 'CQ' if 'NVENC' in self.backend.text() else 'Q'
+            self.backend.setText(f"{self.backend.text()}   /   {unit}{e['quality']}")
         if stage=='encoder_unavailable':
             self.backend.setText(ENCODER_NAMES[e['encoder']]+' недоступен')
             self.backend.setToolTip(e['error'])
         n,i=e.get('source',0),e.get('index',0)
-        names={'audio_analysis':'Анализ звука','audio_normalization':'Нормализация','rendering':'Кодирование',
+        names={'x265_analysis':'x265 · проход 1 из 2','audio_analysis':'Анализ звука','audio_normalization':'Нормализация','rendering':'Кодирование',
                'audio_encoding':'Кодирование AAC','audio_assembly':'Сборка звука',
-               'tail_template':'Заставка','tail_assembly':'Сборка заставки','muxing':'Сборка MP4',
+               'quality_probe':'Подбор качества','muxing':'Сборка MP4',
                'validating':'Проверка видео','audio_check':'Проверка звука','peak_check':'Проверка пиков',
                'encoder_probe':'Проверка кодировщика','processing':'Подготовка','overlay':'Подготовка слоя'}
+        cpu=self.mode.currentData()=='quality'
+        if cpu:
+            names['rendering']='x265 · проход 2 из 2'
         if stage=='process_started':
             self.status.setText(f"{names.get(e['phase'],'Обработка')}   ·   {self.files.item(n).text()[:34]}")
         if stage=='source_failed':
@@ -540,8 +536,10 @@ class Window(QWidget):
                 if key[0]==n: self.values[key]=1
         if (n,i) in self.values:
             start,portion={'audio_analysis':(0,.03),'audio_normalization':(.03,.03),
-                'audio_encoding':(.06,.04),'rendering':(.1,.58),
-                'muxing':(.68,.07),'validating':(.75,.12),'audio_check':(.87,.03),'peak_check':(.90,.09),
+                'audio_encoding':(.06,.04),'x265_analysis':(.22,.25),
+                'rendering':(.47,.31) if cpu else (.25,.53),
+                'muxing':(.78,.05),'validating':(.83,.16),'audio_check':(.10,.04),'peak_check':(.14,.08),
+                'quality_probe':(.22,.03),
                 'complete':(1,0),'failed':(1,0)}.get(stage,(0,0))
             self.values[n,i]=max(self.values[n,i],start+portion*e.get('progress',0))
         if stage in ('complete','failed','source_failed'):

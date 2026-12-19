@@ -8,16 +8,20 @@ struct Failure: Error, CustomStringConvertible { let description: String; init(_
 struct Config: Decodable {
     let source: String; let output: String; let image: String?
     let width: Int; let height: Int; let fps: Double; let main: Double; let duration: Double
-    let speed: Double; let videoOffset: Double; let bitrate: Int
+    let speed: Double; let videoOffset: Double
     let contrast: Double; let saturation: Double; let gamma: Double; let brightness: Double
     let red: Double; let blue: Double; let black: [Int]
     let overlay: String?
     let opacity: Double
     let blend: String
     let blur: Double
+    let quality: Double?
+    let slateFrames: Int?
+    let keySeconds: Double?
+    let samples: [Double]?
+    let sampleLength: Double?
     let preview: Bool?
     let diagnostics: Bool?
-    let noReordering: Bool?
 }
 func execute(_ c: Config) throws {
     Thread.current.qualityOfService = .userInitiated
@@ -40,8 +44,25 @@ func execute(_ c: Config) throws {
     let rect = CGRect(x: 0, y: 0, width: c.width, height: c.height)
     let asset = AVURLAsset(url: URL(fileURLWithPath: c.source))
     guard let track = asset.tracks(withMediaType: .video).first else { throw Failure("No video track") }
-    let reader = try AVAssetReader(asset: asset)
-    let readOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [
+    // Seek to a few short windows without decoding all intervening frames.
+    let reader: AVAssetReader
+    let inputTrack: AVAssetTrack
+    if let offsets = c.samples, let length = c.sampleLength {
+        let composition = AVMutableComposition()
+        guard let clips = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { throw Failure("Cannot create quality sample") }
+        for offset in offsets {
+            let start = CMTimeAdd(track.timeRange.start, CMTime(seconds: offset, preferredTimescale: 600000))
+            let range = CMTimeRange(start: start, duration: CMTime(seconds: length, preferredTimescale: 600000))
+            try clips.insertTimeRange(range, of: track, at: composition.duration)
+        }
+        reader = try AVAssetReader(asset: composition)
+        inputTrack = clips
+    } else {
+        reader = try AVAssetReader(asset: asset)
+        inputTrack = track
+    }
+    let readOutput = AVAssetReaderTrackOutput(track: inputTrack, outputSettings: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
         kCVPixelBufferMetalCompatibilityKey as String: true])
     readOutput.alwaysCopiesSampleData = false
@@ -77,17 +98,14 @@ func execute(_ c: Config) throws {
         return
     }
     let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: c.output), fileType: .mp4)
-    var compression: [String:Any] = [
-        AVVideoAverageBitRateKey: c.bitrate,
-        AVVideoAllowFrameReorderingKey: !(c.noReordering ?? false),
+    guard let quality = c.quality, (0...1).contains(quality) else { throw Failure("Missing Apple Q") }
+    let compression: [String:Any] = [
+        kVTCompressionPropertyKey_Quality as String: quality,
+        AVVideoAllowFrameReorderingKey: true,
         AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel,
         AVVideoExpectedSourceFrameRateKey: c.fps,
-        AVVideoMaxKeyFrameIntervalKey: Int(c.fps*(c.main == 0 ? 8 : 2))]
-    // Keep the same rate control on short templates and moving footage.
-    // Mixing modes changes the HEVC picture parameter set on Apple Silicon.
-    let windowSeconds = 4
-    let windowBytes = Int(Double(c.bitrate * windowSeconds) * 1.38 / 8)
-    compression[kVTCompressionPropertyKey_DataRateLimits as String] = [windowBytes, windowSeconds]
+        AVVideoMaxKeyFrameIntervalKey: Int(c.fps*2),
+        AVVideoMaxKeyFrameIntervalDurationKey: c.keySeconds ?? 4.0]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc,
         AVVideoWidthKey: c.width, AVVideoHeightKey: c.height,
@@ -142,12 +160,13 @@ func execute(_ c: Config) throws {
     let origin = CMSampleBufferGetPresentationTimeStamp(first).seconds
     var next = readOutput.copyNextSampleBuffer()
     var cached: CVPixelBuffer? = nil
-    let count = Int((c.duration*c.fps).rounded())
     let mainCount = Int((c.main*c.fps).rounded())
+    let count = c.slateFrames.map { mainCount + $0 } ?? Int((c.duration*c.fps).rounded())
     var rendered = 0
     for n in 0..<count {
         try autoreleasepool {
-            let t = Double(n)/c.fps
+            let t = n >= mainCount && c.slateFrames != nil
+                ? c.main + Double(n-mainCount)/2 : Double(n)/c.fps
             let waitStart = ProcessInfo.processInfo.systemUptime
             while !input.isReadyForMoreMediaData {
                 if writer.status == .failed { throw writer.error ?? Failure("Writer stalled") }
